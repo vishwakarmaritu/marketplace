@@ -16,11 +16,14 @@ const (
 )
 
 type User struct {
-	gorm.Model
+	BaseModel
 	Name     string `json:"name"`
 	Email    string `gorm:"uniqueIndex;not null" json:"email"`
 	Password string `gorm:"not null" json:"-"`
-	Role     Role   `gorm:"type:varchar(20);default:'buyer';not null" json:"role"`
+	Role               Role   `gorm:"type:varchar(20);default:'buyer';not null" json:"role"`
+	IsActive           bool   `gorm:"default:true;not null" json:"is_active"`
+	TokenVersion       int    `gorm:"default:0;not null" json:"-"`
+	WishlistShareToken string `gorm:"type:varchar(64);index" json:"-"`
 }
 
 func (u *User) BeforeSave(tx *gorm.DB) (err error) {
