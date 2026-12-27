@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { AuthProvider } from "@/context/AuthContext";
+import { NotificationProvider } from "@/context/NotificationContext";
+import { ToastProvider } from "@/context/ToastContext";
+import { AIChatWidget } from "@/components/AIChatWidget";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -13,8 +17,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "autopia",
-  description: "the best cars",
+  title: "BAZAAR — Multi-Vendor Marketplace",
+  description: "Minimal brutalist multi-vendor marketplace for buyers, sellers, operations, and admins.",
 };
 
 export default function RootLayout({
@@ -24,10 +28,15 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
-        {children}
+      <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
+        <ToastProvider>
+          <AuthProvider>
+            <NotificationProvider>
+              {children}
+              <AIChatWidget />
+            </NotificationProvider>
+          </AuthProvider>
+        </ToastProvider>
       </body>
     </html>
   );

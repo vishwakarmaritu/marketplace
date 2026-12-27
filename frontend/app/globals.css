@@ -1,3 +1,138 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: #f5f5f0;
+  --color-surface: #ffffff;
+  --color-ink: #000000;
+  --color-accent: #ffe500;
+  --font-sans: var(--font-geist-sans), "Helvetica Neue", Arial, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: #f5f5f0;
+  color: #000000;
+}
+
+body {
+  font-family: var(--font-sans);
+  min-height: 100vh;
+}
+
+/* Brutalist utility helpers */
+@layer components {
+  .brut-card {
+    background-color: #ffffff;
+    border: 2px solid #000000;
+  }
+
+  .brut-card-shadow {
+    background-color: #ffffff;
+    border: 2px solid #000000;
+    box-shadow: 4px 4px 0 0 #000000;
+  }
+
+  .brut-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border: 2px solid #000000;
+    padding: 0.625rem 1rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: transform 80ms ease, box-shadow 80ms ease, background-color 80ms ease;
+  }
+
+  .brut-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+    transform: none;
+    box-shadow: none;
+  }
+
+  .brut-btn-primary {
+    background-color: #000000;
+    color: #ffffff;
+  }
+
+  .brut-btn-primary:hover:not(:disabled) {
+    background-color: #ffe500;
+    color: #000000;
+    box-shadow: 3px 3px 0 0 #000000;
+    transform: translate(-1px, -1px);
+  }
+
+  .brut-btn-accent {
+    background-color: #ffe500;
+    color: #000000;
+  }
+
+  .brut-btn-accent:hover:not(:disabled) {
+    background-color: #000000;
+    color: #ffe500;
+    box-shadow: 3px 3px 0 0 #000000;
+    transform: translate(-1px, -1px);
+  }
+
+  .brut-btn-secondary {
+    background-color: #ffffff;
+    color: #000000;
+  }
+
+  .brut-btn-secondary:hover:not(:disabled) {
+    background-color: #f5f5f0;
+    box-shadow: 3px 3px 0 0 #000000;
+    transform: translate(-1px, -1px);
+  }
+
+  .brut-btn-danger {
+    background-color: #ffffff;
+    color: #b91c1c;
+    border-color: #b91c1c;
+  }
+
+  .brut-btn-danger:hover:not(:disabled) {
+    background-color: #b91c1c;
+    color: #ffffff;
+  }
+
+  .brut-input {
+    width: 100%;
+    background-color: #ffffff;
+    border: 2px solid #000000;
+    padding: 0.625rem 0.75rem;
+    font-size: 0.875rem;
+    color: #000000;
+    outline: none;
+  }
+
+  .brut-input:focus {
+    background-color: #fffef0;
+    box-shadow: 3px 3px 0 0 #000000;
+  }
+
+  .brut-input::placeholder {
+    color: #737373;
+  }
+
+  .brut-label {
+    display: block;
+    margin-bottom: 0.375rem;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #000000;
+  }
+}
