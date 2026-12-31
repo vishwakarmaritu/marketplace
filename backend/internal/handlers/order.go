@@ -23,6 +23,36 @@ type CheckoutRequest struct {
 	PaymentMethod   string `json:"payment_method"`
 	PaymentDetail   string `json:"payment_detail"`
 	ShippingAddress string `json:"shipping_address"`
+	IdempotencyKey  string `json:"idempotency_key"`
+}
+
+func findOrderByIdempotencyKey(buyerID uint, key string) (*models.Order, error) {
+	if key == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var existing models.Order
+	err := preloadOrderDetails(database.DB).
+		Where("buyer_id = ? AND idempotency_key = ?", buyerID, key).
+		First(&existing).Error
+	if err != nil {
+		return nil, err
+	}
+	return &existing, nil
+}
+
+func respondReplayedOrder(c *fiber.Ctx, order *models.Order) error {
+	if order.Status == "Failed" {
+		return c.Status(fiber.StatusPaymentRequired).JSON(fiber.Map{
+			"error":    "Payment failed. Check mock payment details and try again.",
+			"order":    order,
+			"replayed": true,
+		})
+	}
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"message":  "Order already processed",
+		"order":    order,
+		"replayed": true,
+	})
 }
 
 var validOrderFilterStatuses = map[string]bool{
@@ -172,6 +202,21 @@ func Checkout(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": addrErr.Error()})
 	}
 
+	idempotencyKey := strings.TrimSpace(c.Get("Idempotency-Key"))
+	if idempotencyKey == "" {
+		idempotencyKey = strings.TrimSpace(req.IdempotencyKey)
+	}
+	if utf8.RuneCountInString(idempotencyKey) > 128 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Idempotency-Key must be 128 characters or fewer"})
+	}
+	if idempotencyKey != "" {
+		if existing, findErr := findOrderByIdempotencyKey(buyerID, idempotencyKey); findErr == nil {
+			return respondReplayedOrder(c, existing)
+		} else if !errors.Is(findErr, gorm.ErrRecordNotFound) {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to verify idempotency key"})
+		}
+	}
+
 	var order models.Order
 	var paymentFailed bool
 	var stockTransitions []stockAlertTransition
@@ -272,6 +317,12 @@ func Checkout(c *fiber.Ctx) error {
 			appliedCouponID = &id
 		}
 
+		var idemKeyPtr *string
+		if idempotencyKey != "" {
+			k := idempotencyKey
+			idemKeyPtr = &k
+		}
+
 		order = models.Order{
 			BuyerID:         buyerID,
 			Status:          orderStatus,
@@ -280,6 +331,7 @@ func Checkout(c *fiber.Ctx) error {
 			CouponID:        appliedCouponID,
 			CouponCode:      appliedCouponCode,
 			TotalAmount:     finalTotal,
+			IdempotencyKey:  idemKeyPtr,
 			ShippingAddress: shippingAddress,
 			Items:           orderItems,
 		}
@@ -363,6 +415,11 @@ func Checkout(c *fiber.Ctx) error {
 		return nil
 	})
 	if err != nil {
+		if idempotencyKey != "" && isUniqueViolation(err) {
+			if existing, findErr := findOrderByIdempotencyKey(buyerID, idempotencyKey); findErr == nil {
+				return respondReplayedOrder(c, existing)
+			}
+		}
 		return respondHTTPError(c, err, "Failed to process checkout")
 	}
 

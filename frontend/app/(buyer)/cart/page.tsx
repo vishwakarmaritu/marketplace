@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
@@ -32,6 +32,13 @@ const PAYMENT_HINTS: Record<PaymentMethod, { label: string; placeholder: string;
   },
 };
 
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `chk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function CartContent() {
   const router = useRouter();
   const { setCartCount } = useAuth();
@@ -57,6 +64,18 @@ function CartContent() {
   const [checkingOut, setCheckingOut] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [failedOrderId, setFailedOrderId] = useState<number | null>(null);
+  const idempotencyKeyRef = useRef<string | null>(null);
+
+  function resetIdempotencyKey() {
+    idempotencyKeyRef.current = null;
+  }
+
+  function getOrCreateIdempotencyKey(): string {
+    if (idempotencyKeyRef.current) return idempotencyKeyRef.current;
+    const generated = generateIdempotencyKey();
+    idempotencyKeyRef.current = generated;
+    return generated;
+  }
 
   const syncCartState = useCallback(
     (payload: CartPayload) => {
@@ -118,6 +137,7 @@ function CartContent() {
 
   async function handleUpdateQty(itemId: number, nextQty: number) {
     if (nextQty <= 0) return;
+    resetIdempotencyKey();
     setBusyItemId(itemId);
     try {
       const payload = await apiFetch<CartPayload>(`/cart/items/${itemId}`, {
@@ -136,6 +156,7 @@ function CartContent() {
   }
 
   async function handleRemoveItem(itemId: number) {
+    resetIdempotencyKey();
     setBusyItemId(itemId);
     try {
       const payload = await apiFetch<CartPayload>(`/cart/items/${itemId}`, {
@@ -158,6 +179,7 @@ function CartContent() {
 
   async function handleClearCart() {
     setClearing(true);
+    resetIdempotencyKey();
     try {
       const payload = await apiFetch<CartPayload>("/cart", { method: "DELETE" });
       syncCartState(payload);
@@ -179,6 +201,7 @@ function CartContent() {
     setCouponInput(code.toUpperCase());
     setCouponError(null);
     setValidatingCoupon(true);
+    resetIdempotencyKey();
     try {
       const data = await apiFetch<CouponValidationResponse>("/coupons/validate", {
         method: "POST",
@@ -200,6 +223,7 @@ function CartContent() {
   }
 
   function switchMethod(next: PaymentMethod) {
+    resetIdempotencyKey();
     setPaymentMethod(next);
     setPaymentDetail(PAYMENT_HINTS[next].passValue);
     setCheckoutError(null);
@@ -230,16 +254,23 @@ function CartContent() {
         bodyPayload.coupon_code = appliedCoupon.code;
       }
 
+      const idempotencyKey = getOrCreateIdempotencyKey();
       const data = await apiFetch<{ message: string; order: Order }>("/orders/checkout", {
         method: "POST",
+        headers: {
+          "Idempotency-Key": idempotencyKey,
+        },
         body: bodyPayload,
       });
 
+      resetIdempotencyKey();
       setCartCount(0);
       pushToast("Order placed and payment approved!", "success");
       router.push(`/orders/${data.order.id}`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 402 && err.data && typeof err.data === "object") {
+        // Payment declined is terminal for this attempt; generate a fresh key when the buyer retries.
+        resetIdempotencyKey();
         const orderObj = (err.data as { order?: Order }).order;
         if (orderObj?.id) {
           setFailedOrderId(orderObj.id);
@@ -452,6 +483,7 @@ function CartContent() {
                   <button
                     type="button"
                     onClick={() => {
+                      resetIdempotencyKey();
                       setAppliedCoupon(null);
                       setCouponInput("");
                     }}
@@ -528,7 +560,10 @@ function CartContent() {
                         <button
                           key={addr.id}
                           type="button"
-                          onClick={() => setShippingAddress(addr.full_address)}
+                          onClick={() => {
+                            resetIdempotencyKey();
+                            setShippingAddress(addr.full_address);
+                          }}
                           className={`cursor-pointer border-2 border-black px-2 py-0.5 font-mono text-[11px] font-bold uppercase ${
                             selected ? "bg-[#ffe500] text-black" : "bg-[#f5f5f0] hover:bg-[#ffe500]"
                           }`}
@@ -545,7 +580,10 @@ function CartContent() {
                   required
                   maxLength={500}
                   value={shippingAddress}
-                  onChange={(e) => setShippingAddress(e.target.value)}
+                  onChange={(e) => {
+                    resetIdempotencyKey();
+                    setShippingAddress(e.target.value);
+                  }}
                   placeholder="221B Market Street, Apt 4, City, ZIP"
                   className="brut-input resize-y"
                 />
@@ -588,7 +626,10 @@ function CartContent() {
                   type="text"
                   required
                   value={paymentDetail}
-                  onChange={(e) => setPaymentDetail(e.target.value)}
+                  onChange={(e) => {
+                    resetIdempotencyKey();
+                    setPaymentDetail(e.target.value);
+                  }}
                   placeholder={hint.placeholder}
                   className="brut-input font-mono"
                 />
