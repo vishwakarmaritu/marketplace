@@ -1,10 +1,12 @@
 package routes
 
 import (
+	"context"
 	"time"
 
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
+	"github.com/vishwakarmaritu/marketplace/internal/database"
 	"github.com/vishwakarmaritu/marketplace/internal/handlers"
 	"github.com/vishwakarmaritu/marketplace/internal/middleware"
 	"github.com/vishwakarmaritu/marketplace/internal/models"
@@ -27,6 +29,20 @@ func RegisterRoutes(app *fiber.App) {
 	// Public routes
 	api.Get("/health", func(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{"status": "healthy"})
+	})
+	api.Get("/readyz", func(c *fiber.Ctx) error {
+		ctx, cancel := context.WithTimeout(c.UserContext(), 2*time.Second)
+		defer cancel()
+		if err := database.Ping(ctx); err != nil {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+				"status":   "unready",
+				"database": "down",
+			})
+		}
+		return c.JSON(fiber.Map{
+			"status":   "ready",
+			"database": "up",
+		})
 	})
 	loginLimiter := middleware.RateLimit(20, time.Minute, "Too many authentication attempts. Please wait a minute and try again.")
 	signupLimiter := middleware.RateLimit(10, time.Minute, "Too many signup attempts. Please wait a minute and try again.")

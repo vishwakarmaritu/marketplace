@@ -1,8 +1,11 @@
 package database
 
 import (
-	"log"
+	"context"
+	"errors"
+	"log/slog"
 	"os"
+	"time"
 
 	"github.com/vishwakarmaritu/marketplace/internal/models"
 
@@ -12,21 +15,9 @@ import (
 
 var DB *gorm.DB
 
-func Connect() {
-
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		log.Fatal("Fatal: DATABASE_URL environment variable is missing. Check your .env file.")
-	}
-
-	database, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
-	if err != nil {
-		log.Fatalf("Failed to connect to the database: %v", err)
-	}
-
-	log.Println("Successfully connected to the database!")
-
-	err = database.AutoMigrate(
+// AutoMigrateSchemas runs GORM AutoMigrate across all marketplace models.
+func AutoMigrateSchemas(db *gorm.DB) error {
+	return db.AutoMigrate(
 		&models.User{},
 		&models.Product{},
 		&models.Coupon{},
@@ -45,22 +36,73 @@ func Connect() {
 		&models.Notification{},
 		&models.ShippingAddress{},
 	)
+}
+
+// ConfigurePool applies bounded PostgreSQL connection pool limits.
+func ConfigurePool(db *gorm.DB) error {
+	sqlDB, err := db.DB()
 	if err != nil {
-		log.Fatalf("Failed to auto-migrate database schemas: %v", err)
+		return err
+	}
+	sqlDB.SetMaxOpenConns(25)
+	sqlDB.SetMaxIdleConns(10)
+	sqlDB.SetConnMaxLifetime(30 * time.Minute)
+	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
+	return nil
+}
+
+// Ping verifies database connectivity within the provided context deadline.
+func Ping(ctx context.Context) error {
+	if DB == nil {
+		return errors.New("database not initialized")
+	}
+	sqlDB, err := DB.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.PingContext(ctx)
+}
+
+// Close releases underlying PostgreSQL pool connections cleanly on shutdown.
+func Close() error {
+	if DB == nil {
+		return nil
+	}
+	sqlDB, err := DB.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.Close()
+}
+
+func Connect() {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		slog.Error("DATABASE_URL environment variable is missing")
+		os.Exit(1)
 	}
 
-	// Enforce partial uniqueness where GORM AutoMigrate tags are insufficient or skipped.
-	partialIndexes := []string{
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_seller_alerts_active_product ON seller_alerts (product_id) WHERE resolved_at IS NULL AND deleted_at IS NULL`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_disputes_active_order_buyer ON disputes (order_id, buyer_id) WHERE status IN ('Open', 'Under Review') AND deleted_at IS NULL`,
-	}
-	for _, stmt := range partialIndexes {
-		if idxErr := database.Exec(stmt).Error; idxErr != nil {
-			log.Printf("Warning: Failed to ensure partial index (%v). Resolve duplicate rows if upgrading an existing database.", idxErr)
-		}
+	database, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		slog.Error("failed to connect to database", "error", err)
+		os.Exit(1)
 	}
 
-	log.Println("Database schemas migrated successfully!")
+	if err := ConfigurePool(database); err != nil {
+		slog.Error("failed to configure database connection pool", "error", err)
+		os.Exit(1)
+	}
+	slog.Info("connected to PostgreSQL database")
 
+	if err := AutoMigrateSchemas(database); err != nil {
+		slog.Error("failed to auto-migrate database schemas", "error", err)
+		os.Exit(1)
+	}
+
+	if err := RunMigrations(database); err != nil {
+		slog.Warn("SQL migration warning (check legacy rows if upgrading an existing database)", "error", err)
+	}
+
+	slog.Info("database schemas and migrations ready")
 	DB = database
 }

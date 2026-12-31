@@ -1,7 +1,11 @@
 package main
 
 import (
-	"log"
+	"context"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -17,24 +21,43 @@ import (
 	"github.com/vishwakarmaritu/marketplace/internal/routes"
 )
 
+func initLogger(appEnv string) {
+	var h slog.Handler
+	if appEnv == "production" {
+		h = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
+	} else {
+		h = slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
+	}
+	slog.SetDefault(slog.New(h))
+}
+
 func main() {
 	if err := godotenv.Load(); err != nil {
-		log.Println("Warning: No .env file found, relying on system environment variables")
+		initLogger("development")
+		slog.Warn("no .env file loaded; relying on system environment variables")
 	}
 
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("Fatal: Invalid configuration: %v", err)
+		initLogger("development")
+		slog.Error("invalid configuration", "error", err)
+		os.Exit(1)
 	}
+	initLogger(cfg.AppEnv)
 
 	if cfg.AppEnv != "production" && len(cfg.JWTSecret) < 32 {
-		log.Println("Warning: JWT_SECRET is shorter than 32 characters; use a stronger secret in production")
+		slog.Warn("JWT_SECRET is shorter than 32 characters; use a stronger secret in production")
 	}
 
 	middleware.InitAuth(cfg.JWTSecret, cfg.CookieSecure)
 	handlers.InitAI(cfg)
 	handlers.InitNotifications(cfg.FrontendOrigin)
 	database.Connect()
+	defer func() {
+		if err := database.Close(); err != nil {
+			slog.Warn("failed to close database pool cleanly", "error", err)
+		}
+	}()
 
 	fiberCfg := fiber.Config{
 		ReadTimeout:  15 * time.Second,
@@ -53,15 +76,36 @@ func main() {
 	app.Use(helmet.New())
 	app.Use(cors.New(cors.Config{
 		AllowOrigins:     cfg.FrontendOrigin,
-		AllowHeaders:     "Origin, Content-Type, Accept, Authorization",
+		AllowHeaders:     "Origin, Content-Type, Accept, Authorization, Idempotency-Key",
 		AllowMethods:     "GET, POST, PUT, PATCH, DELETE, OPTIONS",
 		AllowCredentials: true,
 	}))
 
 	routes.RegisterRoutes(app)
 
-	log.Printf("Fiber server is starting up on port %s...", cfg.Port)
-	if err := app.Listen(":" + cfg.Port); err != nil {
-		log.Fatalf("Fatal: Server failed to start: %v", err)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	listenErr := make(chan error, 1)
+	go func() {
+		slog.Info("starting HTTP server", "port", cfg.Port, "env", cfg.AppEnv)
+		listenErr <- app.Listen(":" + cfg.Port)
+	}()
+
+	select {
+	case err := <-listenErr:
+		if err != nil {
+			slog.Error("server exited with error", "error", err)
+			os.Exit(1)
+		}
+	case <-ctx.Done():
+		slog.Info("shutdown signal received; draining active connections")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := app.ShutdownWithContext(shutdownCtx); err != nil {
+			slog.Error("graceful shutdown failed", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("server shutdown complete")
 	}
 }

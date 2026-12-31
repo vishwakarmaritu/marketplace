@@ -256,7 +256,11 @@ func GetProducts(c *fiber.Ctx) error {
 	query := database.DB.Model(&models.Product{})
 	if searchQuery != "" {
 		like := "%" + escapeLikePattern(searchQuery) + "%"
-		query = query.Where(`products.title ILIKE ? ESCAPE '\' OR products.description ILIKE ? ESCAPE '\' OR products.sku ILIKE ? ESCAPE '\'`, like, like, like)
+		ftsExpr := `to_tsvector('english', coalesce(products.title, '') || ' ' || coalesce(products.description, '') || ' ' || coalesce(products.category, '') || ' ' || coalesce(products.sku, '')) @@ websearch_to_tsquery('english', ?)`
+		query = query.Where(
+			ftsExpr+` OR products.title ILIKE ? ESCAPE '\' OR products.description ILIKE ? ESCAPE '\' OR products.sku ILIKE ? ESCAPE '\'`,
+			searchQuery, like, like, like,
+		)
 	}
 	if categoryFilter != "" {
 		query = query.Where("LOWER(products.category) = LOWER(?)", categoryFilter)
@@ -393,7 +397,11 @@ func GetSellerProducts(c *fiber.Ctx) error {
 
 	if searchQuery != "" {
 		like := "%" + escapeLikePattern(searchQuery) + "%"
-		query = query.Where(`title ILIKE ? ESCAPE '\' OR description ILIKE ? ESCAPE '\' OR sku ILIKE ? ESCAPE '\'`, like, like, like)
+		ftsExpr := `to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '') || ' ' || coalesce(category, '') || ' ' || coalesce(sku, '')) @@ websearch_to_tsquery('english', ?)`
+		query = query.Where(
+			ftsExpr+` OR title ILIKE ? ESCAPE '\' OR description ILIKE ? ESCAPE '\' OR sku ILIKE ? ESCAPE '\'`,
+			searchQuery, like, like, like,
+		)
 	}
 	if inStockRaw == "true" || inStockRaw == "1" {
 		query = query.Where("stock > 0")

@@ -64,6 +64,11 @@ func TestPublicHealthAndAIStatusRoutes(t *testing.T) {
 		t.Fatalf("expected /api/health 200, got status=%d err=%v", resp.StatusCode, err)
 	}
 
+	resp, err = app.Test(httptest.NewRequest(http.MethodGet, "/api/readyz", nil))
+	if err != nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected /api/readyz 503 when DB uninitialized, got status=%d err=%v", resp.StatusCode, err)
+	}
+
 	resp, err = app.Test(httptest.NewRequest(http.MethodGet, "/api/ai/status", nil))
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected /api/ai/status 200, got status=%d err=%v", resp.StatusCode, err)
