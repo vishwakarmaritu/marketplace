@@ -9,6 +9,7 @@ import { apiFetch, getErrorMessage } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
 import type { AvailableCoupon, PaginatedResponse, Product, RecommendationsResponse, RecommendedProduct } from "@/lib/types";
 import { Pagination } from "@/components/Pagination";
+import { ProductCardImage } from "@/components/ProductCardImage";
 import { RecommendationStrip } from "@/components/RecommendationStrip";
 import { StarDisplay, StockBadge } from "@/components/StatusBadge";
 
@@ -29,6 +30,8 @@ function CatalogContent() {
   const [offers, setOffers] = useState<AvailableCoupon[]>([]);
   const [minPrice, setMinPrice] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
+  const [debouncedMinPrice, setDebouncedMinPrice] = useState("");
+  const [debouncedMaxPrice, setDebouncedMaxPrice] = useState("");
   const [inStockOnly, setInStockOnly] = useState(false);
   const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
@@ -50,11 +53,19 @@ function CatalogContent() {
     setPage(1);
   }
 
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedMinPrice(minPrice.trim());
+      setDebouncedMaxPrice(maxPrice.trim());
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [minPrice, maxPrice]);
+
   const queryParams = new URLSearchParams();
   if (appliedSearch.trim()) queryParams.set("search", appliedSearch.trim());
   if (category) queryParams.set("category", category);
-  if (minPrice.trim()) queryParams.set("min_price", minPrice.trim());
-  if (maxPrice.trim()) queryParams.set("max_price", maxPrice.trim());
+  if (debouncedMinPrice) queryParams.set("min_price", debouncedMinPrice);
+  if (debouncedMaxPrice) queryParams.set("max_price", debouncedMaxPrice);
   if (inStockOnly) queryParams.set("in_stock", "true");
   if (sort) queryParams.set("sort", sort);
   queryParams.set("page", String(page));
@@ -121,12 +132,20 @@ function CatalogContent() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, wishlistIds.length]);
+  }, [user?.id]);
 
   function handleFilterSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setAppliedSearch(searchInput.trim());
+    const trimmed = searchInput.trim();
+    setAppliedSearch(trimmed);
+    setDebouncedMinPrice(minPrice.trim());
+    setDebouncedMaxPrice(maxPrice.trim());
     setPage(1);
+    if (trimmed) {
+      router.replace(`/?search=${encodeURIComponent(trimmed)}`);
+    } else if (urlSearch) {
+      router.replace("/");
+    }
   }
 
   function handleResetFilters() {
@@ -135,6 +154,8 @@ function CatalogContent() {
     setCategory("");
     setMinPrice("");
     setMaxPrice("");
+    setDebouncedMinPrice("");
+    setDebouncedMaxPrice("");
     setInStockOnly(false);
     setSort("newest");
     setPage(1);
@@ -191,20 +212,20 @@ function CatalogContent() {
     <div className="flex flex-col gap-6">
       <section className="brut-card-shadow flex flex-col justify-between gap-4 bg-white p-6 md:flex-row md:items-end md:p-8">
         <div>
-          <p className="mb-2 inline-block border-2 border-black bg-[#ffe500] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest">
-            Multi-Vendor Index
+          <p className="mb-2 inline-block border-2 border-black bg-[#ffe500] px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-wider">
+            Independent Marketplace
           </p>
           <h1 className="text-4xl font-black uppercase leading-none tracking-tight md:text-5xl">
             Marketplace Catalog
           </h1>
           <p className="mt-2 max-w-xl text-sm text-neutral-700">
-            Independent sellers, transparent inventory, scoped discount codes, verified buyer reviews, and live order
+            Shop directly from independent sellers with transparent pricing, verified buyer reviews, and live order
             tracking.
           </p>
         </div>
         <div className="font-mono text-xs uppercase">
           <div className="border-2 border-black bg-[#f5f5f0] px-4 py-2 font-bold">
-            {total} Listing{total === 1 ? "" : "s"} Indexed
+            {total} Product{total === 1 ? "" : "s"}
           </div>
         </div>
       </section>
@@ -332,24 +353,30 @@ function CatalogContent() {
 
       {offers.length > 0 && (
         <section className="brut-card flex flex-wrap items-center gap-2 bg-[#fffef0] px-4 py-3">
-          <span className="border-2 border-black bg-[#ffe500] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest">
+          <span className="border-2 border-black bg-[#ffe500] px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-wider">
             Active Offers
           </span>
+          <span className="font-mono text-[11px] text-neutral-600">Click to copy:</span>
           {offers.slice(0, 5).map((offer) => (
             <button
               key={offer.code}
               type="button"
-              onClick={() => {
-                if (navigator.clipboard) {
-                  void navigator.clipboard.writeText(offer.code).catch(() => {});
+              onClick={async () => {
+                try {
+                  if (!navigator.clipboard) throw new Error("clipboard unavailable");
+                  await navigator.clipboard.writeText(offer.code);
+                  pushToast(`Copied coupon ${offer.code}`, "success");
+                } catch {
+                  pushToast(`Coupon code: ${offer.code}`, "info");
                 }
-                pushToast(`Copied coupon ${offer.code}`, "success");
               }}
-              className="cursor-pointer border border-black bg-white px-2.5 py-1 font-mono text-[10px] font-bold uppercase hover:bg-[#ffe500]"
+              className="cursor-pointer border border-black bg-white px-2.5 py-1 font-mono text-[11px] font-bold uppercase hover:bg-[#ffe500]"
             >
               {offer.code}:{" "}
-              {offer.discount_type === "fixed" ? `$${offer.discount} off` : `${offer.discount}% off`}
-              {offer.seller_id !== null ? ` (${offer.seller_name || `Seller #${offer.seller_id}`})` : " (Sitewide)"}
+              {offer.discount_type === "fixed" ? `${formatCurrency(offer.discount)} off` : `${offer.discount}% off`}
+              {offer.seller_id !== null ? ` · ${offer.seller_name || "Store"}` : " · Sitewide"}
+              {offer.min_order_amount > 0 ? ` (min ${formatCurrency(offer.min_order_amount)})` : ""}
+              {offer.expiry_date ? ` · ends ${new Date(offer.expiry_date).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}
             </button>
           ))}
         </section>
@@ -383,10 +410,10 @@ function CatalogContent() {
               className="brut-card flex flex-col justify-between transition-transform hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[4px_4px_0_0_#000]"
             >
               <div>
-                <div className="flex items-center justify-between gap-2 border-b-2 border-black bg-[#f5f5f0] px-4 py-2 font-mono text-[10px] font-bold uppercase">
-                  <span className="shrink-0 truncate max-w-[45%]">{product.category || "General"}</span>
+                <div className="flex items-center justify-between gap-2 border-b-2 border-black bg-[#f5f5f0] px-4 py-2 font-mono text-[11px] font-bold uppercase">
+                  <span className="max-w-[45%] shrink-0 truncate">{product.category || "General"}</span>
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate">{product.seller_name || `Seller #${product.seller_id}`}</span>
+                    <span className="truncate">{product.seller_name || "Independent Seller"}</span>
                     <button
                       type="button"
                       disabled={savingWishId === product.id}
@@ -396,32 +423,32 @@ function CatalogContent() {
                       }`}
                       aria-label={wishlistIds.includes(product.id) ? "Remove from wishlist" : "Save to wishlist"}
                     >
-                      {wishlistIds.includes(product.id) ? "★" : "☆"}
+                      {wishlistIds.includes(product.id) ? "Saved" : "Save"}
                     </button>
                   </div>
                 </div>
 
-                {product.image_url && (
-                  <Link href={`/product/${product.id}`} className="block border-b-2 border-black bg-[#fafaf7]">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={product.image_url}
-                      alt={product.title}
-                      className="h-40 w-full object-cover"
-                    />
-                  </Link>
-                )}
+                <Link href={`/product/${product.id}`} className="block border-b-2 border-black">
+                  <ProductCardImage
+                    src={product.image_url}
+                    alt={product.title}
+                    category={product.category}
+                    aspectClassName="aspect-[4/3]"
+                  />
+                </Link>
 
                 <div className="p-4">
-                  <Link href={`/product/${product.id}`} className="block group">
+                  <Link href={`/product/${product.id}`} className="group block">
                     <h2 className="line-clamp-2 text-lg font-black uppercase leading-snug tracking-tight group-hover:underline">
                       {product.title}
                     </h2>
                   </Link>
 
-                  <p className="mt-2 line-clamp-3 min-h-[3.5rem] text-xs leading-relaxed text-neutral-700">
-                    {product.description || "No description provided."}
-                  </p>
+                  {product.description && (
+                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-neutral-700">
+                      {product.description}
+                    </p>
+                  )}
 
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
                     <StarDisplay rating={product.average_rating || 0} count={product.review_count || 0} />

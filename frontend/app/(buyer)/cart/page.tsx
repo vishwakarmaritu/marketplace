@@ -8,6 +8,7 @@ import { useToast } from "@/context/ToastContext";
 import { ApiError, apiFetch, getErrorMessage } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
 import type { AvailableCoupon, CartPayload, CouponValidationResponse, Order, PaymentMethod, ShippingAddress } from "@/lib/types";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { RoleGuard } from "@/components/RoleGuard";
 
 const PAYMENT_HINTS: Record<PaymentMethod, { label: string; placeholder: string; passValue: string; failValue: string }> = {
@@ -41,6 +42,7 @@ function CartContent() {
   const [error, setError] = useState<string | null>(null);
   const [busyItemId, setBusyItemId] = useState<number | null>(null);
   const [clearing, setClearing] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   const [couponInput, setCouponInput] = useState("");
   const [appliedCoupon, setAppliedCoupon] = useState<CouponValidationResponse | null>(null);
@@ -97,6 +99,23 @@ function CartContent() {
     };
   }, [syncCartState]);
 
+  async function revalidateOrClearCoupon(activeCode: string | null) {
+    if (!activeCode) return;
+    try {
+      const data = await apiFetch<CouponValidationResponse>("/coupons/validate", {
+        method: "POST",
+        body: { coupon_code: activeCode },
+      });
+      setAppliedCoupon(data);
+      setCouponError(null);
+    } catch (err) {
+      setAppliedCoupon(null);
+      const msg = getErrorMessage(err, "Coupon no longer applies to your updated cart");
+      setCouponError(msg);
+      pushToast(`Coupon ${activeCode} removed: ${msg}`, "info");
+    }
+  }
+
   async function handleUpdateQty(itemId: number, nextQty: number) {
     if (nextQty <= 0) return;
     setBusyItemId(itemId);
@@ -106,8 +125,9 @@ function CartContent() {
         body: { quantity: nextQty },
       });
       syncCartState(payload);
-      setAppliedCoupon(null);
-      setCouponError(null);
+      if (appliedCoupon) {
+        await revalidateOrClearCoupon(appliedCoupon.code);
+      }
     } catch (err) {
       pushToast(getErrorMessage(err, "Failed to update quantity"), "error");
     } finally {
@@ -122,9 +142,13 @@ function CartContent() {
         method: "DELETE",
       });
       syncCartState(payload);
-      setAppliedCoupon(null);
-      setCouponError(null);
       pushToast("Item removed", "info");
+      if ((payload.items || []).length === 0) {
+        setAppliedCoupon(null);
+        setCouponError(null);
+      } else if (appliedCoupon) {
+        await revalidateOrClearCoupon(appliedCoupon.code);
+      }
     } catch (err) {
       pushToast(getErrorMessage(err, "Failed to remove item"), "error");
     } finally {
@@ -140,6 +164,7 @@ function CartContent() {
       setAppliedCoupon(null);
       setCouponInput("");
       setCouponError(null);
+      setConfirmClearOpen(false);
       pushToast("Cart cleared", "info");
     } catch (err) {
       pushToast(getErrorMessage(err, "Failed to clear cart"), "error");
@@ -148,10 +173,10 @@ function CartContent() {
     }
   }
 
-  async function handleApplyCoupon(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const code = couponInput.trim();
+  async function applyCouponCode(rawCode: string) {
+    const code = rawCode.trim();
     if (!code) return;
+    setCouponInput(code.toUpperCase());
     setCouponError(null);
     setValidatingCoupon(true);
     try {
@@ -167,6 +192,11 @@ function CartContent() {
     } finally {
       setValidatingCoupon(false);
     }
+  }
+
+  async function handleApplyCoupon(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    await applyCouponCode(couponInput);
   }
 
   function switchMethod(next: PaymentMethod) {
@@ -255,8 +285,8 @@ function CartContent() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b-2 border-black pb-4">
         <div>
-          <p className="mb-1 inline-block border-2 border-black bg-[#ffe500] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest">
-            Checkout // Step 01
+          <p className="mb-1 inline-block border-2 border-black bg-[#ffe500] px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-wider">
+            Checkout
           </p>
           <h1 className="text-3xl font-black uppercase tracking-tight md:text-4xl">Your Cart</h1>
         </div>
@@ -264,7 +294,7 @@ function CartContent() {
           <button
             type="button"
             disabled={clearing}
-            onClick={handleClearCart}
+            onClick={() => setConfirmClearOpen(true)}
             className="brut-btn brut-btn-danger py-2"
           >
             {clearing ? "Clearing..." : "Clear Cart"}
@@ -301,17 +331,21 @@ function CartContent() {
                       }`}
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="mb-1 flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase text-neutral-500">
-                          <span>SKU #{String(item.product_id).padStart(4, "0")}</span>
+                        <div className="mb-1 flex flex-wrap items-center gap-2 font-mono text-[11px] uppercase text-neutral-600">
+                          {item.product?.sku && (
+                            <>
+                              <span>SKU: {item.product.sku}</span>
+                              <span aria-hidden="true">·</span>
+                            </>
+                          )}
                           {isUnavailable ? (
                             <span className="border-2 border-[#b91c1c] bg-[#b91c1c] px-1.5 py-0.5 font-bold text-white">
                               Unavailable — Removed
                             </span>
                           ) : (
                             <>
-                              <span>{"//"}</span>
-                              <span>{item.product?.seller_name || `Seller #${item.product?.seller_id}`}</span>
-                              <span>{"//"}</span>
+                              <span>{item.product?.seller_name || "Independent Seller"}</span>
+                              <span aria-hidden="true">·</span>
                               <span>{stock} in stock</span>
                             </>
                           )}
@@ -411,7 +445,7 @@ function CartContent() {
                       ? `${formatCurrency(appliedCoupon.discount_value ?? appliedCoupon.discount_percent)} off `
                       : `${appliedCoupon.discount_percent}% off `}
                     {appliedCoupon.seller_id !== null
-                      ? `Seller #${appliedCoupon.seller_id} items — eligible ${formatCurrency(appliedCoupon.eligible_subtotal)}`
+                      ? `${appliedCoupon.seller_name || "store"} items — eligible ${formatCurrency(appliedCoupon.eligible_subtotal)}`
                       : "entire cart"}
                     )
                   </span>
@@ -429,15 +463,17 @@ function CartContent() {
               )}
               {availableCoupons.length > 0 && !appliedCoupon && (
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono text-[10px] font-bold uppercase text-neutral-500">Available:</span>
+                  <span className="font-mono text-[11px] font-bold uppercase text-neutral-600">Tap to apply:</span>
                   {availableCoupons.slice(0, 6).map((cp) => (
                     <button
                       key={cp.code}
                       type="button"
-                      onClick={() => setCouponInput(cp.code)}
-                      className="cursor-pointer border border-black bg-[#f5f5f0] px-2 py-0.5 font-mono text-[10px] font-bold uppercase hover:bg-[#ffe500]"
+                      disabled={validatingCoupon || hasUnavailableItems}
+                      onClick={() => void applyCouponCode(cp.code)}
+                      className="cursor-pointer border border-black bg-[#f5f5f0] px-2 py-0.5 font-mono text-[11px] font-bold uppercase hover:bg-[#ffe500] disabled:opacity-50"
                     >
-                      {cp.code} ({cp.discount_type === "fixed" ? `$${cp.discount}` : `${cp.discount}%`})
+                      {cp.code} ({cp.discount_type === "fixed" ? formatCurrency(cp.discount) : `${cp.discount}%`} off
+                      {cp.min_order_amount > 0 ? `, min ${formatCurrency(cp.min_order_amount)}` : ""})
                     </button>
                   ))}
                 </div>
@@ -451,14 +487,22 @@ function CartContent() {
 
               <dl className="flex flex-col gap-2 border-b-2 border-black pb-4 font-mono text-sm">
                 <div className="flex justify-between">
-                  <dt className="text-neutral-600 uppercase">Subtotal</dt>
+                  <dt className="text-neutral-700 uppercase">Subtotal</dt>
                   <dd className="font-bold">{formatCurrency(subtotal)}</dd>
                 </div>
+                {discount > 0 && appliedCoupon && (
+                  <div className="flex justify-between">
+                    <dt className="text-neutral-700 uppercase">Discount ({appliedCoupon.code})</dt>
+                    <dd className="font-bold text-black">-{formatCurrency(discount)}</dd>
+                  </div>
+                )}
                 <div className="flex justify-between">
-                  <dt className="text-neutral-600 uppercase">
-                    Discount {appliedCoupon ? `(${appliedCoupon.code})` : ""}
-                  </dt>
-                  <dd className="font-bold text-black">-{formatCurrency(discount)}</dd>
+                  <dt className="text-neutral-700 uppercase">Shipping</dt>
+                  <dd className="font-bold">Free</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-neutral-700 uppercase">Taxes</dt>
+                  <dd className="font-bold">Included</dd>
                 </div>
               </dl>
 
@@ -478,16 +522,21 @@ function CartContent() {
                 </div>
                 {savedAddresses.length > 0 && (
                   <div className="mb-2 flex flex-wrap gap-1.5">
-                    {savedAddresses.map((addr) => (
-                      <button
-                        key={addr.id}
-                        type="button"
-                        onClick={() => setShippingAddress(addr.full_address)}
-                        className="cursor-pointer border border-black bg-[#f5f5f0] px-2 py-0.5 font-mono text-[10px] font-bold uppercase hover:bg-[#ffe500]"
-                      >
-                        {addr.label}{addr.is_default ? " *" : ""}
-                      </button>
-                    ))}
+                    {savedAddresses.map((addr) => {
+                      const selected = shippingAddress.trim() === addr.full_address.trim();
+                      return (
+                        <button
+                          key={addr.id}
+                          type="button"
+                          onClick={() => setShippingAddress(addr.full_address)}
+                          className={`cursor-pointer border-2 border-black px-2 py-0.5 font-mono text-[11px] font-bold uppercase ${
+                            selected ? "bg-[#ffe500] text-black" : "bg-[#f5f5f0] hover:bg-[#ffe500]"
+                          }`}
+                        >
+                          {addr.label}{addr.is_default ? " (Default)" : ""}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
                 <textarea
@@ -502,8 +551,18 @@ function CartContent() {
                 />
               </div>
 
+              <div className="mb-4 border-2 border-black bg-[#fffef0] p-3">
+                <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-black">
+                  Sandbox / Demo Checkout
+                </p>
+                <p className="mt-0.5 text-xs text-neutral-700">
+                  No real charge is made. Use <strong>{hint.passValue}</strong> to approve or{" "}
+                  <strong className="text-[#b91c1c]">{hint.failValue}</strong> to simulate a decline.
+                </p>
+              </div>
+
               <div className="mb-4">
-                <span className="brut-label">Mock Payment Method</span>
+                <span className="brut-label">Payment Method</span>
                 <div className="grid grid-cols-3 gap-2">
                   {(["card", "upi", "wallet"] as PaymentMethod[]).map((method) => (
                     <button
@@ -522,7 +581,7 @@ function CartContent() {
 
               <div className="mb-4">
                 <label htmlFor="payment-detail" className="brut-label">
-                  {hint.label} Credential
+                  {hint.label.replace(/^Mock\s+/i, "")} Reference
                 </label>
                 <input
                   id="payment-detail"
@@ -533,10 +592,6 @@ function CartContent() {
                   placeholder={hint.placeholder}
                   className="brut-input font-mono"
                 />
-                <p className="mt-1.5 font-mono text-[10px] text-neutral-600">
-                  Test approve: <strong className="text-black">{hint.passValue}</strong> {"//"} Test decline:{" "}
-                  <strong className="text-[#b91c1c]">{hint.failValue}</strong>
-                </p>
               </div>
 
               {hasUnavailableItems && (
@@ -567,11 +622,42 @@ function CartContent() {
           </form>
         </div>
       )}
+      <ConfirmModal
+        open={confirmClearOpen}
+        title="Clear Your Cart?"
+        description="This removes all items currently in your cart. Any applied coupon will also be cleared."
+        confirmLabel="Clear Cart"
+        danger
+        busy={clearing}
+        onConfirm={handleClearCart}
+        onCancel={() => setConfirmClearOpen(false)}
+      />
     </div>
   );
 }
 
 export default function CartPage() {
+  const { user, isLoading } = useAuth();
+  if (!isLoading && !user) {
+    return (
+      <div className="mx-auto max-w-xl py-8">
+        <div className="brut-card-shadow bg-white p-8 text-center">
+          <h1 className="text-2xl font-black uppercase tracking-tight">Sign In to View Your Cart</h1>
+          <p className="mt-2 text-sm text-neutral-700">
+            Save items from independent sellers, apply discount codes, and track your orders in one place.
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Link href="/login?next=%2Fcart" className="brut-btn brut-btn-primary">
+              Sign In
+            </Link>
+            <Link href="/signup?next=%2Fcart" className="brut-btn brut-btn-accent">
+              Create Account
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <RoleGuard allowedRoles={["buyer"]}>
       <CartContent />

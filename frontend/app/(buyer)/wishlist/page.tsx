@@ -7,6 +7,8 @@ import { useToast } from "@/context/ToastContext";
 import { apiFetch, getErrorMessage } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
 import type { RecommendationsResponse, RecommendedProduct, WishlistItem, WishlistPayload } from "@/lib/types";
+import { ConfirmModal } from "@/components/ConfirmModal";
+import { ProductCardImage } from "@/components/ProductCardImage";
 import { RecommendationStrip } from "@/components/RecommendationStrip";
 import { RoleGuard } from "@/components/RoleGuard";
 import { StarDisplay, StockBadge } from "@/components/StatusBadge";
@@ -23,6 +25,7 @@ function WishlistContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
@@ -91,16 +94,23 @@ function WishlistContent() {
     }
   }
 
+  async function copyFullShareLink(token: string) {
+    const url = `${window.location.origin}/wishlist/shared/${token}`;
+    try {
+      if (!navigator.clipboard) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(url);
+      pushToast("Share link copied to clipboard", "success");
+    } catch {
+      pushToast(`Copy this link: ${url}`, "info");
+    }
+  }
+
   async function handleShareWishlist() {
     setSharing(true);
     try {
       const res = await apiFetch<{ share_token: string; share_path: string }>("/wishlist/share", { method: "POST" });
       setShareToken(res.share_token);
-      const url = `${window.location.origin}${res.share_path}`;
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(url).catch(() => {});
-      }
-      pushToast(`Share link ready: ${res.share_path}`, "success");
+      await copyFullShareLink(res.share_token);
     } catch (err) {
       pushToast(getErrorMessage(err, "Failed to create share link"), "error");
     } finally {
@@ -113,6 +123,7 @@ function WishlistContent() {
     try {
       await apiFetch("/wishlist/share", { method: "DELETE" });
       setShareToken("");
+      setConfirmRevoke(false);
       pushToast("Share link disabled", "info");
     } catch (err) {
       pushToast(getErrorMessage(err, "Failed to disable share link"), "error");
@@ -135,7 +146,7 @@ function WishlistContent() {
             {shareToken ? "Copy Share Link" : "Share Wishlist"}
           </button>
           {shareToken && (
-            <button type="button" disabled={sharing} onClick={handleRevokeShare} className="brut-btn brut-btn-danger">
+            <button type="button" disabled={sharing} onClick={() => setConfirmRevoke(true)} className="brut-btn brut-btn-danger">
               Disable Link
             </button>
           )}
@@ -146,13 +157,20 @@ function WishlistContent() {
       </div>
 
       {shareToken && (
-        <div className="brut-card flex flex-wrap items-center justify-between gap-2 bg-[#fffef0] px-4 py-3 font-mono text-xs">
-          <span>
+        <div className="brut-card flex flex-wrap items-center justify-between gap-3 bg-[#fffef0] px-4 py-3 font-mono text-xs">
+          <span className="min-w-0 break-all">
             Public read-only link:{" "}
             <Link href={`/wishlist/shared/${shareToken}`} className="font-bold underline">
-              /wishlist/shared/{shareToken}
+              {typeof window !== "undefined" ? `${window.location.origin}/wishlist/shared/${shareToken}` : `/wishlist/shared/${shareToken}`}
             </Link>
           </span>
+          <button
+            type="button"
+            onClick={() => void copyFullShareLink(shareToken)}
+            className="brut-btn brut-btn-secondary shrink-0 py-1 text-[11px]"
+          >
+            Copy URL
+          </button>
         </div>
       )}
 
@@ -184,10 +202,18 @@ function WishlistContent() {
             return (
               <article key={item.id} className="brut-card flex flex-col justify-between">
                 <div>
-                  <div className="flex items-center justify-between border-b-2 border-black bg-[#f5f5f0] px-4 py-2 font-mono text-[10px] font-bold uppercase">
-                    <span>SKU #{String(item.product_id).padStart(4, "0")}</span>
-                    <span className="truncate">{p.seller_name || `Seller #${p.seller_id}`}</span>
+                  <div className="flex items-center justify-between gap-2 border-b-2 border-black bg-[#f5f5f0] px-4 py-2 font-mono text-[11px] font-bold uppercase">
+                    <span className="truncate">{p.sku ? p.sku : p.category || "Saved"}</span>
+                    <span className="truncate">{p.seller_name || "Independent Seller"}</span>
                   </div>
+                  <Link href={`/product/${item.product_id}`} className="block border-b-2 border-black">
+                    <ProductCardImage
+                      src={p.image_url}
+                      alt={p.title || "Wishlist item"}
+                      category={p.category}
+                      aspectClassName="aspect-[4/3]"
+                    />
+                  </Link>
                   <div className="p-4">
                     {item.available ? (
                       <Link href={`/product/${item.product_id}`} className="group block">
@@ -196,15 +222,18 @@ function WishlistContent() {
                         </h2>
                       </Link>
                     ) : (
-                      <h2 className="text-lg font-black uppercase leading-snug text-neutral-400 line-through">
-                        {p.title || `Product #${item.product_id}`}
+                      <h2 className="text-lg font-black uppercase leading-snug text-neutral-600 line-through">
+                        {p.title || "Removed product"}
                       </h2>
                     )}
-                    <p className="mt-2 line-clamp-2 text-xs text-neutral-700">
-                      {item.available
-                        ? p.description || "No description provided."
-                        : "This product is no longer available in the catalog."}
-                    </p>
+                    {!item.available && (
+                      <p className="mt-2 text-xs text-neutral-700">
+                        This product is no longer available in the catalog.
+                      </p>
+                    )}
+                    {item.available && p.description && (
+                      <p className="mt-2 line-clamp-2 text-xs text-neutral-700">{p.description}</p>
+                    )}
                     {item.available && (
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                         <StarDisplay rating={p.average_rating || 0} count={p.review_count || 0} />
@@ -257,6 +286,17 @@ function WishlistContent() {
           items={recs}
         />
       )}
+
+      <ConfirmModal
+        open={confirmRevoke}
+        title="Disable Share Link?"
+        description="Anyone with your current public wishlist link will no longer be able to view it. You can generate a new link later."
+        confirmLabel="Disable Link"
+        danger
+        busy={sharing}
+        onConfirm={handleRevokeShare}
+        onCancel={() => setConfirmRevoke(false)}
+      />
     </div>
   );
 }

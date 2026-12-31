@@ -7,10 +7,17 @@ import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { apiFetch, getErrorMessage } from "@/lib/api";
 import { formatCurrency, formatDateTime, roleHomePath } from "@/lib/format";
-import type { Order, RefundsListResponse, RefundSummary } from "@/lib/types";
+import type { Order, OrderStatus, RefundsListResponse, RefundSummary } from "@/lib/types";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { OrderStepper } from "@/components/OrderStepper";
 import { RoleGuard } from "@/components/RoleGuard";
 import { OrderStatusBadge, RefundStatusBadge } from "@/components/StatusBadge";
+
+const NEXT_STATUS_MAP: Partial<Record<OrderStatus, OrderStatus>> = {
+  Placed: "Packed",
+  Packed: "Shipped",
+  Shipped: "Delivered",
+};
 
 function OrderDetailContent() {
   const params = useParams<{ id: string }>();
@@ -32,11 +39,16 @@ function OrderDetailContent() {
   const [cancelReason, setCancelReason] = useState("");
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
 
   const [refundReason, setRefundReason] = useState("");
   const [refundAmount, setRefundAmount] = useState("");
   const [refundError, setRefundError] = useState<string | null>(null);
   const [requestingRefund, setRequestingRefund] = useState(false);
+
+  const [opsTracking, setOpsTracking] = useState("");
+  const [opsNote, setOpsNote] = useState("");
+  const [advancing, setAdvancing] = useState(false);
 
   useEffect(() => {
     if (!orderId) return;
@@ -72,10 +84,14 @@ function OrderDetailContent() {
     };
   }, [orderId, user, refreshTick]);
 
-  async function handleCancelOrder(e: React.FormEvent<HTMLFormElement>) {
+  function handleCancelOrder(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!order) return;
-    if (!window.confirm(`Cancel Order #${order.id}? Stock will be restored and payment marked refunded.`)) return;
+    setConfirmCancelOpen(true);
+  }
+
+  async function executeCancelOrder() {
+    if (!order) return;
     setCancelError(null);
     setCancelling(true);
     try {
@@ -84,12 +100,32 @@ function OrderDetailContent() {
         body: { reason: cancelReason.trim() },
       });
       setCancelReason("");
+      setConfirmCancelOpen(false);
       pushToast(`Order #${order.id} cancelled`, "success");
       setRefreshTick((t) => t + 1);
     } catch (err) {
       setCancelError(getErrorMessage(err, "Could not cancel order"));
+      setConfirmCancelOpen(false);
     } finally {
       setCancelling(false);
+    }
+  }
+
+  async function handleOpsAdvance(nextStatus: OrderStatus) {
+    if (!order) return;
+    setAdvancing(true);
+    try {
+      const body: Record<string, string> = { status: nextStatus };
+      if (opsTracking.trim()) body.tracking_number = opsTracking.trim();
+      if (opsNote.trim()) body.note = opsNote.trim();
+      await apiFetch(`/orders/${order.id}/status`, { method: "PATCH", body });
+      setOpsNote("");
+      pushToast(`Order #${order.id} marked ${nextStatus}`, "success");
+      setRefreshTick((t) => t + 1);
+    } catch (err) {
+      pushToast(getErrorMessage(err, "Failed to update order status"), "error");
+    } finally {
+      setAdvancing(false);
     }
   }
 
@@ -195,7 +231,7 @@ function OrderDetailContent() {
           <div className="flex flex-wrap items-center gap-3">
             {order.tracking_number && (
               <span className="border-2 border-black bg-[#f5f5f0] px-3 py-1 font-mono text-xs font-bold">
-                TRK: {order.tracking_number}
+                Tracking: {order.tracking_number}
               </span>
             )}
             <OrderStatusBadge status={order.status} />
@@ -222,8 +258,9 @@ function OrderDetailContent() {
                   >
                     {item.product?.title || `Product #${item.product_id}`}
                   </Link>
-                  <p className="mt-0.5 font-mono text-xs text-neutral-600">
+                  <p className="mt-0.5 font-mono text-xs text-neutral-700">
                     Qty {item.quantity} × {formatCurrency(item.price)}
+                    {item.seller_name ? ` · ${item.seller_name}` : ""}
                   </p>
                   {order.status === "Delivered" && user?.role === "buyer" && (
                     <Link
@@ -259,12 +296,14 @@ function OrderDetailContent() {
                     <dt className="text-neutral-600 uppercase">Subtotal</dt>
                     <dd className="font-bold">{formatCurrency(order.subtotal || order.total_amount || 0)}</dd>
                   </div>
-                  <div className="flex justify-between">
-                    <dt className="text-neutral-600 uppercase">
-                      Discount {order.coupon_code ? `(${order.coupon_code})` : ""}
-                    </dt>
-                    <dd className="font-bold">-{formatCurrency(order.discount_amount || 0)}</dd>
-                  </div>
+                  {(order.discount_amount || 0) > 0 && (
+                    <div className="flex justify-between">
+                      <dt className="text-neutral-700 uppercase">
+                        Discount {order.coupon_code ? `(${order.coupon_code})` : ""}
+                      </dt>
+                      <dd className="font-bold">-{formatCurrency(order.discount_amount || 0)}</dd>
+                    </div>
+                  )}
                   <div className="flex justify-between border-t-2 border-black pt-2 text-base font-black">
                     <dt className="uppercase">Total</dt>
                     <dd>{formatCurrency(order.total_amount ?? 0)}</dd>
@@ -272,9 +311,19 @@ function OrderDetailContent() {
                 </>
               )}
 
+              {order.buyer_name && (user?.role === "operations" || user?.role === "admin") && (
+                <div className="mt-3 border-t-2 border-black pt-3">
+                  <dt className="text-[11px] font-bold uppercase text-neutral-600">Customer</dt>
+                  <dd className="mt-1 font-sans text-sm">
+                    <strong>{order.buyer_name}</strong>
+                    {order.buyer_email ? ` (${order.buyer_email})` : ""}
+                  </dd>
+                </div>
+              )}
+
               {order.shipping_address && user?.role !== "seller" && (
                 <div className="mt-3 border-t-2 border-black pt-3">
-                  <dt className="text-[10px] font-bold uppercase text-neutral-500">Shipping Address</dt>
+                  <dt className="text-[11px] font-bold uppercase text-neutral-600">Shipping Address</dt>
                   <dd className="mt-1 whitespace-pre-wrap font-sans text-sm">{order.shipping_address}</dd>
                 </div>
               )}
@@ -341,21 +390,70 @@ function OrderDetailContent() {
             </section>
           )}
 
+          {(user?.role === "operations" || user?.role === "admin") && NEXT_STATUS_MAP[order.status] && (
+            <section className="brut-card bg-[#fffef0] p-5">
+              <h2 className="mb-3 text-lg font-black uppercase">Fulfillment Action</h2>
+              <div className="flex flex-col gap-3">
+                <div>
+                  <label htmlFor="ops-detail-tracking" className="brut-label">
+                    Tracking Number (Optional)
+                  </label>
+                  <input
+                    id="ops-detail-tracking"
+                    type="text"
+                    value={opsTracking}
+                    onChange={(e) => setOpsTracking(e.target.value)}
+                    placeholder={order.tracking_number || "Auto-generated on Ship"}
+                    className="brut-input font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ops-detail-note" className="brut-label">
+                    Fulfillment Note (Optional)
+                  </label>
+                  <input
+                    id="ops-detail-note"
+                    type="text"
+                    value={opsNote}
+                    onChange={(e) => setOpsNote(e.target.value)}
+                    placeholder="Packed and inspected"
+                    className="brut-input text-xs"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={advancing}
+                  onClick={() => {
+                    const next = NEXT_STATUS_MAP[order.status];
+                    if (next) void handleOpsAdvance(next);
+                  }}
+                  className="brut-btn brut-btn-accent"
+                >
+                  {advancing ? "Updating..." : `Save & Mark ${NEXT_STATUS_MAP[order.status]} →`}
+                </button>
+              </div>
+            </section>
+          )}
+
           {((user?.role === "buyer" && order.status === "Placed") ||
             ((user?.role === "operations" || user?.role === "admin") &&
               (order.status === "Placed" || order.status === "Packed"))) && (
             <section className="brut-card p-5">
               <h2 className="mb-2 text-lg font-black uppercase">Cancel Order</h2>
-              <p className="mb-3 text-xs text-neutral-600">
-                Cancelling restores item stock, releases any applied coupon usage, and issues a mock refund.
+              <p className="mb-3 text-xs text-neutral-700">
+                Cancelling restores item stock, releases coupon usage, and refunds the payment.
               </p>
               {cancelError && (
-                <div className="mb-3 border-2 border-[#b91c1c] bg-[#fef2f2] px-3 py-2 font-mono text-xs font-bold text-[#b91c1c]">
+                <div role="alert" className="mb-3 border-2 border-[#b91c1c] bg-[#fef2f2] px-3 py-2 font-mono text-xs font-bold text-[#b91c1c]">
                   {cancelError}
                 </div>
               )}
               <form onSubmit={handleCancelOrder} className="flex flex-col gap-3">
+                <label htmlFor="cancel-reason" className="brut-label mb-0">
+                  Reason (Optional)
+                </label>
                 <textarea
+                  id="cancel-reason"
                   rows={2}
                   value={cancelReason}
                   onChange={(e) => setCancelReason(e.target.value)}
@@ -405,7 +503,11 @@ function OrderDetailContent() {
                         className="brut-input font-mono"
                       />
                     </div>
+                    <label htmlFor="refund-reason" className="brut-label mb-0">
+                      Reason
+                    </label>
                     <textarea
+                      id="refund-reason"
                       rows={3}
                       required
                       value={refundReason}
@@ -424,40 +526,58 @@ function OrderDetailContent() {
           {user?.role === "buyer" && order.status !== "Failed" && order.status !== "Cancelled" && (
             <section className="brut-card p-5">
               <h2 className="mb-2 text-lg font-black uppercase">Raise a Dispute</h2>
-              <p className="mb-3 text-xs text-neutral-600">
-                Report a missing, damaged, or incorrect item. Only one active dispute is allowed per order.
+              <p className="mb-3 text-xs text-neutral-700">
+                {order.status === "Placed"
+                  ? "Want to stop this order? Cancel above for an instant refund. Only open a dispute for billing or order issues."
+                  : "Report a missing, damaged, or incorrect item. Only one active dispute is allowed per order."}
               </p>
 
               {disputeError && (
-                <div className="mb-3 border-2 border-[#b91c1c] bg-[#fef2f2] px-3 py-2 font-mono text-xs font-bold text-[#b91c1c]">
+                <div role="alert" className="mb-3 border-2 border-[#b91c1c] bg-[#fef2f2] px-3 py-2 font-mono text-xs font-bold text-[#b91c1c]">
                   {disputeError}
                 </div>
               )}
-              {disputeSuccess && (
-                <div className="mb-3 border-2 border-black bg-[#ffe500] px-3 py-2 font-mono text-xs font-bold">
+              {disputeSuccess ? (
+                <div className="border-2 border-black bg-[#ffe500] px-3 py-2 font-mono text-xs font-bold">
                   {disputeSuccess}{" "}
-                  <Link href="/orders" className="underline">
+                  <Link href="/orders?tab=disputes" className="underline">
                     View disputes
                   </Link>
                 </div>
+              ) : (
+                <form onSubmit={handleRaiseDispute} className="flex flex-col gap-3">
+                  <label htmlFor="dispute-reason" className="brut-label mb-0">
+                    Issue Description
+                  </label>
+                  <textarea
+                    id="dispute-reason"
+                    rows={3}
+                    required
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="Describe what went wrong with this order..."
+                    className="brut-input resize-y"
+                  />
+                  <button type="submit" disabled={submittingDispute} className="brut-btn brut-btn-secondary">
+                    {submittingDispute ? "Submitting..." : "Submit Dispute"}
+                  </button>
+                </form>
               )}
-
-              <form onSubmit={handleRaiseDispute} className="flex flex-col gap-3">
-                <textarea
-                  rows={3}
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  placeholder="Describe what went wrong with this order..."
-                  className="brut-input resize-y"
-                />
-                <button type="submit" disabled={submittingDispute} className="brut-btn brut-btn-secondary">
-                  {submittingDispute ? "Submitting..." : "Submit Dispute"}
-                </button>
-              </form>
             </section>
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        open={confirmCancelOpen}
+        title={`Cancel Order #${order.id}?`}
+        description="Item stock will be restored and the payment will be marked refunded."
+        confirmLabel="Cancel Order"
+        danger
+        busy={cancelling}
+        onConfirm={executeCancelOrder}
+        onCancel={() => setConfirmCancelOpen(false)}
+      />
     </div>
   );
 }

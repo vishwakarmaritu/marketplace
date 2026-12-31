@@ -8,6 +8,8 @@ import { useToast } from "@/context/ToastContext";
 import { ApiError, apiFetch, getErrorMessage } from "@/lib/api";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { Product, ProductReviewsResponse, RecommendationsResponse, RecommendedProduct, Review, ReviewSummaryResponse } from "@/lib/types";
+import { ConfirmModal } from "@/components/ConfirmModal";
+import { ProductCardImage } from "@/components/ProductCardImage";
 import { RecommendationStrip } from "@/components/RecommendationStrip";
 import { Pagination } from "@/components/Pagination";
 import { StarDisplay, StockBadge } from "@/components/StatusBadge";
@@ -42,6 +44,9 @@ export default function ProductDetailPage() {
   const [replyingReviewId, setReplyingReviewId] = useState<number | null>(null);
   const [replyText, setReplyText] = useState("");
   const [savingReply, setSavingReply] = useState(false);
+  const [confirmDeleteReviewId, setConfirmDeleteReviewId] = useState<number | null>(null);
+  const [deletingReview, setDeletingReview] = useState(false);
+  const [qtyInput, setQtyInput] = useState("1");
 
   useEffect(() => {
     if (!productId) return;
@@ -62,7 +67,7 @@ export default function ProductDetailPage() {
           setRecs(recRes.items || []);
           setError(null);
         }
-        if (!cancelled && (revs.reviews || []).length > 0) {
+        if (!cancelled && (revs.review_count ?? (revs.reviews || []).length) >= 3) {
           setSummaryLoading(true);
           try {
             const sum = await apiFetch<ReviewSummaryResponse>(`/products/${productId}/reviews/summary`);
@@ -185,13 +190,17 @@ export default function ProductDetailPage() {
 
   async function handleDeleteReview(reviewId: number) {
     if (!product) return;
+    setDeletingReview(true);
     try {
       await apiFetch(`/products/${product.id}/reviews/${reviewId}`, { method: "DELETE" });
       pushToast("Review deleted", "info");
+      setConfirmDeleteReviewId(null);
       if (editingReviewId === reviewId) cancelEdit();
       setRefreshTick((t) => t + 1);
     } catch (err) {
       pushToast(getErrorMessage(err, "Failed to delete review"), "error");
+    } finally {
+      setDeletingReview(false);
     }
   }
 
@@ -267,7 +276,20 @@ export default function ProductDetailPage() {
   }
 
   const reviews = reviewsData?.reviews || [];
-  const myReview = user ? reviews.find((r) => r.buyer_id === user.id) : undefined;
+  const myReview =
+    reviewsData?.my_review ??
+    (user ? reviews.find((r) => r.buyer_id === user.id) : undefined) ??
+    undefined;
+  const canReview = reviewsData?.can_review;
+  const isSaved = wishlistIds.includes(product.id);
+  const canRefreshSummary = user?.role === "admin" || (user?.role === "seller" && user.id === product.seller_id);
+
+  function commitQuantity(next: number) {
+    if (!product) return;
+    const clamped = Math.max(1, Math.min(Math.max(1, product.stock), Math.round(next)));
+    setQuantity(clamped);
+    setQtyInput(String(clamped));
+  }
 
   return (
     <div className="flex flex-col gap-8">
@@ -279,31 +301,21 @@ export default function ProductDetailPage() {
 
       <section className="brut-card-shadow grid grid-cols-1 bg-white md:grid-cols-12">
         <div className="flex flex-col justify-between border-b-2 border-black bg-[#f5f5f0] p-8 md:col-span-5 md:border-r-2 md:border-b-0">
-          <div className="flex items-center justify-between font-mono text-xs font-bold uppercase">
-            <span>{product.sku ? `SKU: ${product.sku}` : `SKU #${String(product.id).padStart(4, "0")}`}</span>
+          <div className="flex items-center justify-between gap-2 font-mono text-xs font-bold uppercase">
+            <span>{product.sku ? `SKU: ${product.sku}` : product.category || "Item"}</span>
             <StockBadge stock={product.stock} threshold={product.low_stock_threshold ?? 5} />
           </div>
-          {product.image_url ? (
-            <div className="my-6 overflow-hidden border-2 border-black bg-white shadow-[4px_4px_0_0_#000]">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={product.image_url} alt={product.title} className="h-64 w-full object-cover" />
-            </div>
-          ) : (
-            <div className="my-10 border-2 border-black bg-white p-6 text-center shadow-[4px_4px_0_0_#000]">
-              <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-neutral-500">
-                {product.category || "Item Index"}
-              </p>
-              <p className="mt-1 font-mono text-5xl font-black tracking-tighter">
-                #{String(product.id).padStart(3, "0")}
-              </p>
-              <p className="mt-3 font-mono text-xs uppercase text-neutral-600">
-                Sold by <span className="font-bold text-black">{product.seller_name || `Seller #${product.seller_id}`}</span>
-              </p>
-            </div>
-          )}
-          <div className="flex items-center justify-between font-mono text-[11px] uppercase text-neutral-600">
+          <div className="my-6 overflow-hidden border-2 border-black bg-white shadow-[4px_4px_0_0_#000]">
+            <ProductCardImage
+              src={product.image_url}
+              alt={product.title}
+              category={product.category}
+              aspectClassName="aspect-[4/3]"
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] uppercase text-neutral-700">
             <span>Listed {formatDate(product.created_at)}</span>
-            <span>Seller ID #{product.seller_id}</span>
+            <span>Sold by {product.seller_name || "Independent Seller"}</span>
           </div>
         </div>
 
@@ -330,27 +342,50 @@ export default function ProductDetailPage() {
             </div>
 
             <div className="flex flex-wrap items-end gap-3">
-              <div className="w-28">
+              <div>
                 <label htmlFor="qty" className="brut-label">
                   Quantity
                 </label>
-                <input
-                  id="qty"
-                  type="number"
-                  min={1}
-                  max={Math.max(1, product.stock)}
-                  disabled={product.stock <= 0}
-                  value={quantity}
-                  onChange={(e) => {
-                    const parsed = parseInt(e.target.value, 10);
-                    if (Number.isNaN(parsed)) {
-                      setQuantity(1);
-                    } else {
-                      setQuantity(Math.max(1, Math.min(Math.max(1, product.stock), parsed)));
-                    }
-                  }}
-                  className="brut-input font-mono font-bold"
-                />
+                <div className="flex border-2 border-black">
+                  <button
+                    type="button"
+                    disabled={product.stock <= 0 || quantity <= 1}
+                    onClick={() => commitQuantity(quantity - 1)}
+                    aria-label="Decrease quantity"
+                    className="cursor-pointer bg-white px-3 py-2 font-mono text-sm font-black hover:bg-[#ffe500] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    -
+                  </button>
+                  <input
+                    id="qty"
+                    type="number"
+                    min={1}
+                    max={Math.max(1, product.stock)}
+                    disabled={product.stock <= 0}
+                    value={qtyInput}
+                    onChange={(e) => {
+                      setQtyInput(e.target.value);
+                      const parsed = parseInt(e.target.value, 10);
+                      if (!Number.isNaN(parsed) && parsed >= 1) {
+                        setQuantity(Math.min(Math.max(1, product.stock), parsed));
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = parseInt(qtyInput, 10);
+                      commitQuantity(Number.isNaN(parsed) ? 1 : parsed);
+                    }}
+                    className="w-16 border-x-2 border-black bg-[#f5f5f0] py-2 text-center font-mono text-sm font-bold outline-none focus:bg-[#fffef0]"
+                  />
+                  <button
+                    type="button"
+                    disabled={product.stock <= 0 || quantity >= product.stock}
+                    onClick={() => commitQuantity(quantity + 1)}
+                    aria-label="Increase quantity"
+                    className="cursor-pointer bg-white px-3 py-2 font-mono text-sm font-black hover:bg-[#ffe500] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    +
+                  </button>
+                </div>
               </div>
               <button
                 type="button"
@@ -365,10 +400,10 @@ export default function ProductDetailPage() {
                 disabled={savingWish}
                 onClick={handleToggleWishlist}
                 className={`brut-btn py-3 ${
-                  wishlistIds.includes(product.id) ? "bg-[#ffe500] text-black" : "brut-btn-secondary"
+                  isSaved ? "bg-[#ffe500] text-black" : "brut-btn-secondary"
                 }`}
               >
-                {wishlistIds.includes(product.id) ? "Saved ★" : "Wishlist ☆"}
+                {isSaved ? "Saved" : "Save"}
               </button>
               {user?.role === "buyer" && (
                 <Link href="/cart" className="brut-btn brut-btn-secondary py-3">
@@ -403,10 +438,26 @@ export default function ProductDetailPage() {
               <p className="text-sm text-neutral-600">Only buyer accounts can submit product reviews.</p>
             ) : myReview && editingReviewId === null ? (
               <div className="text-sm text-neutral-700">
-                <p className="mb-4">You already reviewed this product. Edit or delete your review from the list.</p>
-                <button type="button" onClick={() => startEditReview(myReview)} className="brut-btn brut-btn-secondary">
-                  Edit My Review
-                </button>
+                <p className="mb-4">You already reviewed this product. Edit or delete your review anytime.</p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => startEditReview(myReview)} className="brut-btn brut-btn-secondary">
+                    Edit My Review
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteReviewId(myReview.id)}
+                    className="brut-btn brut-btn-danger"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ) : canReview === false && editingReviewId === null ? (
+              <div className="border-2 border-black bg-[#fafaf7] p-4 text-sm text-neutral-700">
+                <p className="font-mono text-xs font-bold uppercase text-black">Verified Buyers Only</p>
+                <p className="mt-1">
+                  Once an order containing this item is marked Delivered, you&apos;ll be able to rate and review it here.
+                </p>
               </div>
             ) : (
               <form onSubmit={handleReviewSubmit} className="flex flex-col gap-4">
@@ -425,9 +476,10 @@ export default function ProductDetailPage() {
                         type="button"
                         onClick={() => setRating(star)}
                         className={`cursor-pointer border-2 border-black px-3 py-2 font-mono text-sm font-black ${
-                          rating >= star ? "bg-[#ffe500] text-black" : "bg-white text-neutral-400"
+                          rating >= star ? "bg-[#ffe500] text-black" : "bg-white text-neutral-600"
                         }`}
                         aria-label={`Set rating to ${star} stars`}
+                        aria-pressed={rating === star}
                       >
                         {star}★
                       </button>
@@ -487,37 +539,31 @@ export default function ProductDetailPage() {
               </div>
             </div>
 
-            {reviews.length > 0 && (
+            {(reviewsData?.review_count ?? reviews.length) >= 3 && (reviewSummary || summaryLoading) && (
               <div className="border-b-2 border-black bg-[#fffef0] p-6">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="border-2 border-black bg-[#ffe500] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest">
-                      AI Review Summary
-                    </span>
-                    {reviewSummary && (
-                      <span className="border border-black bg-white px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase">
-                        {reviewSummary.mode === "live" ? `Live: ${reviewSummary.provider}` : "Local Summary"}
-                        {reviewSummary.cached ? " · Cached" : ""}
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={summaryLoading}
-                    onClick={handleRefreshSummary}
-                    className="brut-btn brut-btn-secondary py-1 text-[10px]"
-                  >
-                    {summaryLoading ? "Summarizing..." : "Refresh"}
-                  </button>
+                  <span className="border-2 border-black bg-[#ffe500] px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-wider">
+                    Review Highlights
+                  </span>
+                  {canRefreshSummary && (
+                    <button
+                      type="button"
+                      disabled={summaryLoading}
+                      onClick={handleRefreshSummary}
+                      className="brut-btn brut-btn-secondary py-1 text-[11px]"
+                    >
+                      {summaryLoading ? "Updating..." : "Refresh"}
+                    </button>
+                  )}
                 </div>
 
                 {summaryLoading && !reviewSummary ? (
-                  <p className="font-mono text-xs uppercase text-neutral-600">Generating summary...</p>
+                  <p className="font-mono text-xs uppercase text-neutral-600">Summarizing customer reviews...</p>
                 ) : reviewSummary ? (
                   <div className="flex flex-col gap-4">
                     <p className="text-sm leading-relaxed text-neutral-900">{reviewSummary.summary}</p>
                     <div>
-                      <div className="mb-1 flex justify-between font-mono text-[10px] font-bold uppercase">
+                      <div className="mb-1 flex justify-between font-mono text-[11px] font-bold uppercase">
                         <span>Positive {reviewSummary.sentiment.positive_pct}%</span>
                         <span>Neutral {reviewSummary.sentiment.neutral_pct}%</span>
                         <span>Negative {reviewSummary.sentiment.negative_pct}%</span>
@@ -532,7 +578,7 @@ export default function ProductDetailPage() {
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         {reviewSummary.pros.length > 0 && (
                           <div className="border-2 border-black bg-white p-3">
-                            <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-widest">Pros</p>
+                            <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-wider">Pros</p>
                             <ul className="space-y-1 text-xs text-neutral-800">
                               {reviewSummary.pros.map((pro, idx) => (
                                 <li key={idx}>+ {pro}</li>
@@ -542,7 +588,7 @@ export default function ProductDetailPage() {
                         )}
                         {reviewSummary.cons.length > 0 && (
                           <div className="border-2 border-black bg-white p-3">
-                            <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[#b91c1c]">
+                            <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#b91c1c]">
                               Cons / Watch-outs
                             </p>
                             <ul className="space-y-1 text-xs text-neutral-800">
@@ -553,9 +599,6 @@ export default function ProductDetailPage() {
                           </div>
                         )}
                       </div>
-                    )}
-                    {reviewSummary.warning && (
-                      <p className="font-mono text-[10px] text-neutral-600">{reviewSummary.warning}</p>
                     )}
                   </div>
                 ) : null}
@@ -625,8 +668,8 @@ export default function ProductDetailPage() {
                         {canDelete && (
                           <button
                             type="button"
-                            onClick={() => handleDeleteReview(review.id)}
-                            className="brut-btn brut-btn-danger py-1 text-[10px]"
+                            onClick={() => setConfirmDeleteReviewId(review.id)}
+                            className="brut-btn brut-btn-danger py-1 text-[11px]"
                           >
                             Delete
                           </button>
@@ -634,7 +677,11 @@ export default function ProductDetailPage() {
                       </div>
                       {replyingReviewId === review.id && (
                         <form onSubmit={(e) => handleSellerReply(e, review.id)} className="mt-3 flex flex-col gap-2 border-2 border-black bg-[#fffef0] p-3">
+                          <label htmlFor={`seller-reply-${review.id}`} className="brut-label mb-0">
+                            Seller Response
+                          </label>
                           <textarea
+                            id={`seller-reply-${review.id}`}
                             rows={2}
                             required
                             value={replyText}
@@ -674,6 +721,21 @@ export default function ProductDetailPage() {
           items={recs}
         />
       )}
+
+      <ConfirmModal
+        open={confirmDeleteReviewId !== null}
+        title="Delete Review?"
+        description="This review will be permanently removed. You can post a new review later if you still have a delivered order for this item."
+        confirmLabel="Delete Review"
+        danger
+        busy={deletingReview}
+        onConfirm={() => {
+          if (confirmDeleteReviewId !== null) {
+            return handleDeleteReview(confirmDeleteReviewId);
+          }
+        }}
+        onCancel={() => setConfirmDeleteReviewId(null)}
+      />
     </div>
   );
 }
