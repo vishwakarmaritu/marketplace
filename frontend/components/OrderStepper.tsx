@@ -12,7 +12,7 @@ export function OrderStepper({ order }: { order: Order }) {
           Payment Failed — Order Not Fulfilled
         </p>
         <p className="mt-1 text-sm text-neutral-800">
-          Your cart items and product stock were not modified. Return to your cart to retry with valid mock payment
+          Your cart items and product stock were not changed. Return to your cart to try a different payment method or
           details.
         </p>
       </div>
@@ -32,10 +32,10 @@ export function OrderStepper({ order }: { order: Order }) {
           {order.cancel_reason && isCancelled && (
             <p className="mt-1 text-sm text-neutral-800">Reason: {order.cancel_reason}</p>
           )}
-          <p className="mt-1 text-xs text-neutral-600">
+          <p className="mt-1 text-xs text-neutral-700">
             {isCancelled
-              ? "This order was stopped before shipment. Any approved mock payment has been marked Refunded."
-              : "This order's refund request has been processed and mock payment marked Refunded."}
+              ? "This order was cancelled before shipment and any approved payment has been refunded."
+              : "This order's refund has been processed and the payment marked Refunded."}
           </p>
         </div>
 
@@ -79,7 +79,7 @@ export function OrderStepper({ order }: { order: Order }) {
             <div
               key={step}
               className={`border-2 border-black p-4 ${
-                active ? "bg-[#ffe500] shadow-[3px_3px_0_0_#000]" : completed ? "bg-black text-white" : "bg-white text-neutral-400"
+                active ? "bg-[#ffe500] shadow-[3px_3px_0_0_#000]" : completed ? "bg-black text-white" : "bg-white text-neutral-600"
               }`}
             >
               <div className="mb-2 flex items-center justify-between font-mono text-[10px] font-bold uppercase tracking-widest">

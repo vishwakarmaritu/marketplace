@@ -28,7 +28,7 @@ export function RoleGuard({ allowedRoles, children }: RoleGuardProps) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center p-8">
         <div className="brut-card-shadow px-8 py-6 font-mono text-xs font-bold uppercase tracking-widest">
-          VERIFYING SESSION...
+          Checking access...
         </div>
       </div>
     );
@@ -38,7 +38,7 @@ export function RoleGuard({ allowedRoles, children }: RoleGuardProps) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center p-8">
         <div className="brut-card-shadow px-8 py-6 font-mono text-xs font-bold uppercase tracking-widest">
-          REDIRECTING TO LOGIN...
+          Redirecting to sign in...
         </div>
       </div>
     );
@@ -48,10 +48,10 @@ export function RoleGuard({ allowedRoles, children }: RoleGuardProps) {
     return (
       <div className="mx-auto max-w-xl p-8">
         <div className="brut-card-shadow p-8">
-          <p className="mb-2 inline-block border-2 border-black bg-[#ffe500] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest">
-            403 FORBIDDEN
+          <p className="mb-2 inline-block border-2 border-black bg-[#ffe500] px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-wider">
+            Restricted Access
           </p>
-          <h1 className="mb-3 text-2xl font-black uppercase tracking-tight">Access Denied</h1>
+          <h1 className="mb-3 text-2xl font-black uppercase tracking-tight">You Don&apos;t Have Access</h1>
           <p className="mb-6 text-sm text-neutral-700">
             Your account role (<span className="font-mono font-bold uppercase">{user.role}</span>) does not have
             permission to view this workspace.

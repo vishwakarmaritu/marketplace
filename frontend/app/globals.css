@@ -60,6 +60,11 @@ body {
     box-shadow: none;
   }
 
+  .brut-btn:focus-visible {
+    outline: 3px solid #ffe500;
+    outline-offset: 2px;
+  }
+
   .brut-btn-primary {
     background-color: #000000;
     color: #ffffff;

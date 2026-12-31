@@ -12,7 +12,10 @@ export function Pagination({ page, limit, total, onPageChange }: PaginationProps
   if (totalPages <= 1) return null;
 
   return (
-    <div className="mt-6 flex items-center justify-between border-2 border-black bg-white px-4 py-3 font-mono text-xs">
+    <nav
+      aria-label="Pagination"
+      className="mt-6 flex items-center justify-between border-2 border-black bg-white px-4 py-3 font-mono text-xs"
+    >
       <button
         type="button"
         disabled={page <= 1}
@@ -21,8 +24,8 @@ export function Pagination({ page, limit, total, onPageChange }: PaginationProps
       >
         ← Prev
       </button>
-      <span className="font-bold uppercase tracking-wider">
-        Page {page} / {totalPages} <span className="text-neutral-500">({total} total)</span>
+      <span className="font-bold uppercase tracking-wider" aria-live="polite">
+        Page {page} / {totalPages} <span className="text-neutral-600">({total} total)</span>
       </span>
       <button
         type="button"
@@ -32,6 +35,6 @@ export function Pagination({ page, limit, total, onPageChange }: PaginationProps
       >
         Next →
       </button>
-    </div>
+    </nav>
   );
 }

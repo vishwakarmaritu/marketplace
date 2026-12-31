@@ -59,6 +59,8 @@ export function AIChatWidget() {
   const [suggestions, setSuggestions] = useState<string[] | null>(null);
 
   const listEndRef = useRef<HTMLDivElement | null>(null);
+  const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   const userScopeKey = user ? `${user.id}:${user.role}` : "guest";
   const [prevUserScopeKey, setPrevUserScopeKey] = useState(userScopeKey);
@@ -98,9 +100,11 @@ export function AIChatWidget() {
 
   useEffect(() => {
     if (!isOpen) return;
+    inputRef.current?.focus();
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setIsOpen(false);
+        triggerBtnRef.current?.focus();
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -165,7 +169,9 @@ export function AIChatWidget() {
       };
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
-      setError(getErrorMessage(err, "AI assistant request failed"));
+      setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
+      setInput(trimmed);
+      setError(getErrorMessage(err, "Unable to reach the assistant right now."));
     } finally {
       setSending(false);
     }
@@ -182,30 +188,35 @@ export function AIChatWidget() {
     setError(null);
   }
 
-  const modeLabel =
-    status?.mode === "live" ? `LIVE: ${status.provider.toUpperCase()}` : "LOCAL DB MODE";
+  const isCartPage = pathname === "/cart";
+  const helperScope =
+    roleKey === "seller"
+      ? "Ask about your sales, stock, and active offers"
+      : roleKey === "operations"
+        ? "Ask about fulfillment queues and stock alerts"
+        : roleKey === "admin"
+          ? "Ask about platform metrics, orders, and disputes"
+          : roleKey === "buyer"
+            ? "Ask about products, coupons, and your orders"
+            : "Ask about products, pricing, and shopping help";
 
   return (
-    <div className="fixed right-4 bottom-4 z-[90] flex flex-col items-end gap-3">
+    <div
+      className={`fixed right-4 z-[90] flex flex-col items-end gap-3 ${
+        isCartPage ? "bottom-20 md:bottom-4" : "bottom-4"
+      }`}
+    >
       {isOpen && (
         <section
-          aria-label="BAZAAR AI Assistant"
-          className="flex h-[min(34rem,calc(100vh-6rem))] w-[min(25rem,calc(100vw-2rem))] flex-col border-2 border-black bg-white shadow-[6px_6px_0_0_#000]"
+          role="dialog"
+          aria-modal="false"
+          aria-label="Bazaar Assistant"
+          className="flex h-[min(34rem,calc(100vh-7rem))] w-[min(25rem,calc(100vw-2rem))] flex-col border-2 border-black bg-white shadow-[6px_6px_0_0_#000]"
         >
           <header className="flex items-center justify-between gap-2 border-b-2 border-black bg-black px-3 py-2.5 text-white">
             <div className="flex items-center gap-2">
               <span className="font-mono text-xs font-black uppercase tracking-wider">
-                BAZAAR {"//"} AI
-              </span>
-              <span
-                title={status ? `Model: ${status.model}` : "Checking assistant mode"}
-                className={`border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider ${
-                  status?.mode === "live"
-                    ? "border-[#ffe500] bg-[#ffe500] text-black"
-                    : "border-white text-white"
-                }`}
-              >
-                {modeLabel}
+                Bazaar Assistant
               </span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -213,33 +224,27 @@ export function AIChatWidget() {
                 <button
                   type="button"
                   onClick={handleClear}
-                  className="cursor-pointer border border-white px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase hover:bg-white hover:text-black"
+                  className="cursor-pointer border border-white px-2 py-0.5 font-mono text-[11px] font-bold uppercase hover:bg-white hover:text-black"
                 >
                   Clear
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => setIsOpen(false)}
-                aria-label="Close AI Assistant"
-                className="cursor-pointer border border-[#ffe500] bg-[#ffe500] px-1.5 py-0.5 font-mono text-[10px] font-black text-black hover:border-white hover:bg-white"
+                onClick={() => {
+                  setIsOpen(false);
+                  triggerBtnRef.current?.focus();
+                }}
+                aria-label="Close assistant"
+                className="cursor-pointer border border-[#ffe500] bg-[#ffe500] px-2 py-0.5 font-mono text-[11px] font-black text-black hover:border-white hover:bg-white"
               >
-                X
+                ×
               </button>
             </div>
           </header>
 
-          <div className="border-b-2 border-black bg-[#f5f5f0] px-3 py-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-neutral-700">
-            Scope: <span className="text-black">{roleKey}</span> {"//"}{" "}
-            {roleKey === "seller"
-              ? "Your sales, stock & coupons"
-              : roleKey === "operations"
-                ? "Fulfillment & stock alerts"
-                : roleKey === "admin"
-                  ? "Platform overview & disputes"
-                  : roleKey === "buyer"
-                    ? "Catalog & your orders"
-                    : "Public catalog & help"}
+          <div className="border-b-2 border-black bg-[#f5f5f0] px-3 py-1.5 text-xs font-medium text-neutral-700">
+            {helperScope}
           </div>
 
           <div className="flex-1 overflow-y-auto bg-[#fafaf7] p-3">
@@ -279,8 +284,8 @@ export function AIChatWidget() {
                     key={msg.id}
                     className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}
                   >
-                    <span className="mb-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-neutral-500">
-                      {msg.role === "user" ? "You" : "BAZAAR AI"}
+                    <span className="mb-0.5 font-mono text-[11px] font-bold uppercase tracking-wider text-neutral-600">
+                      {msg.role === "user" ? "You" : "Assistant"}
                     </span>
                     <div
                       className={`max-w-[92%] whitespace-pre-wrap border-2 border-black px-3 py-2 text-xs leading-relaxed ${
@@ -289,8 +294,8 @@ export function AIChatWidget() {
                     >
                       {msg.content}
                       {msg.warning && (
-                        <p className="mt-2 border-t border-black pt-1.5 font-mono text-[9px] uppercase text-neutral-600">
-                          {msg.warning}
+                        <p className="mt-2 border-t border-black pt-1.5 text-[11px] text-neutral-600">
+                          Showing instant catalog lookup while the live assistant is unavailable.
                         </p>
                       )}
                       {msg.references && msg.references.length > 0 && (
@@ -300,9 +305,9 @@ export function AIChatWidget() {
                               key={`${ref.type}-${ref.id}`}
                               href={ref.type === "product" ? `/product/${ref.id}` : `/orders/${ref.id}`}
                               onClick={() => setIsOpen(false)}
-                              className="border border-black bg-[#f5f5f0] px-1.5 py-0.5 font-mono text-[10px] font-bold hover:bg-[#ffe500]"
+                              className="border border-black bg-[#f5f5f0] px-1.5 py-0.5 font-mono text-[11px] font-bold hover:bg-[#ffe500]"
                             >
-                              {ref.type === "product" ? "ITEM" : "ORD"}: {ref.label}
+                              {ref.type === "product" ? "Product" : "Order"}: {ref.label}
                             </Link>
                           ))}
                         </div>
@@ -330,13 +335,14 @@ export function AIChatWidget() {
 
           <form onSubmit={handleSubmit} className="flex border-t-2 border-black bg-white">
             <input
+              ref={inputRef}
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               maxLength={1000}
               disabled={sending}
-              placeholder="Ask the marketplace assistant..."
-              aria-label="Ask the marketplace AI assistant"
+              placeholder="Type your question..."
+              aria-label="Ask the marketplace assistant"
               className="flex-1 bg-white px-3 py-2.5 text-xs outline-none focus:bg-[#fffef0]"
             />
             <button
@@ -351,12 +357,16 @@ export function AIChatWidget() {
       )}
 
       <button
+        ref={triggerBtnRef}
         type="button"
         onClick={() => setIsOpen((open) => !open)}
-        className="cursor-pointer border-2 border-black bg-[#ffe500] px-4 py-2.5 font-mono text-xs font-black uppercase tracking-widest text-black shadow-[4px_4px_0_0_#000] transition-transform hover:-translate-x-0.5 hover:-translate-y-0.5 hover:bg-black hover:text-[#ffe500]"
+        className="inline-flex cursor-pointer items-center gap-2 border-2 border-black bg-[#ffe500] px-4 py-2.5 font-mono text-xs font-black uppercase tracking-wider text-black shadow-[4px_4px_0_0_#000] transition-transform hover:-translate-x-0.5 hover:-translate-y-0.5 hover:bg-black hover:text-[#ffe500]"
         aria-expanded={isOpen}
       >
-        {isOpen ? "Close AI [X]" : "Ask AI [*]"}
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+        {isOpen ? "Close" : "Ask AI"}
       </button>
     </div>
   );

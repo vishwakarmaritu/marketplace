@@ -7,9 +7,11 @@ import type { AnalyticsRange, OrderStatus, OrderVolumePoint, RevenueTrendPoint }
 export function AnalyticsRangeToggle({
   value,
   onChange,
+  inactive = false,
 }: {
   value: AnalyticsRange;
   onChange: (next: AnalyticsRange) => void;
+  inactive?: boolean;
 }) {
   return (
     <div className="inline-flex border-2 border-black bg-white">
@@ -20,7 +22,7 @@ export function AnalyticsRangeToggle({
           onClick={() => onChange(opt)}
           className={`cursor-pointer px-3 py-1.5 font-mono text-xs font-bold uppercase tracking-wider transition-colors ${
             idx > 0 ? "border-l-2 border-black" : ""
-          } ${value === opt ? "bg-[#ffe500] text-black" : "bg-white text-neutral-700 hover:bg-[#f5f5f0]"}`}
+          } ${!inactive && value === opt ? "bg-[#ffe500] text-black" : "bg-white text-neutral-700 hover:bg-[#f5f5f0]"}`}
         >
           {opt.toUpperCase()}
         </button>
@@ -177,11 +179,11 @@ export function RevenueBarChart({
                 setMetric(m);
                 setHoveredIdx(null);
               }}
-              className={`cursor-pointer px-2.5 py-1 font-mono text-[10px] font-bold uppercase ${
+              className={`cursor-pointer px-2.5 py-1 font-mono text-[11px] font-bold uppercase ${
                 idx > 0 ? "border-l-2 border-black" : ""
               } ${effectiveMetric === m ? "bg-black text-[#ffe500]" : "bg-white text-black hover:bg-[#f5f5f0]"}`}
             >
-              {m === "aov" ? "AOV" : m === "lifecycle" ? "Placed/Rfd" : m}
+              {m === "aov" ? "AOV" : m === "lifecycle" ? "Order Volume" : m}
             </button>
           ))}
         </div>
@@ -194,7 +196,7 @@ export function RevenueBarChart({
           </span>
         ) : hovered ? (
           <span className="border-2 border-black bg-[#ffe500] px-2 py-0.5 font-bold">
-            {hovered.date} · {formatCurrency(hovered.revenue)} · {hovered.orders} ord · AOV{" "}
+            {hovered.date} · {formatCurrency(hovered.revenue)} · {hovered.orders} orders · AOV{" "}
             {formatCurrency(hovered.aov ?? (hovered.orders > 0 ? hovered.revenue / hovered.orders : 0))}
           </span>
         ) : effectiveMetric === "lifecycle" ? (
@@ -208,6 +210,17 @@ export function RevenueBarChart({
         )}
         <span className="text-[10px] uppercase text-neutral-500">Peak: {formatVal(rawMax)}</span>
       </div>
+
+      {effectiveMetric === "lifecycle" && (
+        <div className="mb-2 flex flex-wrap items-center gap-4 font-mono text-[11px] text-neutral-700">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-0.5 w-4 bg-black" aria-hidden="true" /> Placed
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block w-4 border-t-2 border-dashed border-[#b91c1c]" aria-hidden="true" /> Cancelled + Refunded
+          </span>
+        </div>
+      )}
 
       <div className="w-full overflow-hidden border-2 border-black bg-[#fafaf7]">
         <svg
@@ -267,7 +280,7 @@ export function RevenueBarChart({
             <path
               d={linePath}
               fill="none"
-              stroke={effectiveMetric === "aov" ? "#b91c1c" : "#000000"}
+              stroke="#000000"
               strokeWidth={2.5}
               strokeLinejoin="round"
             />
@@ -384,11 +397,11 @@ export function RevenueBarChart({
 const ORDER_BAR_ORDER: OrderStatus[] = ["Placed", "Packed", "Shipped", "Delivered", "Cancelled", "Refunded", "Failed"];
 
 const STATUS_COLORS: Record<OrderStatus, { hex: string; bar: string }> = {
-  Placed: { hex: "#a3a3a3", bar: "bg-neutral-400" },
+  Placed: { hex: "#737373", bar: "bg-neutral-500" },
   Packed: { hex: "#ffe500", bar: "bg-[#ffe500]" },
-  Shipped: { hex: "#404040", bar: "bg-neutral-700" },
+  Shipped: { hex: "#262626", bar: "bg-neutral-800" },
   Delivered: { hex: "#000000", bar: "bg-black" },
-  Cancelled: { hex: "#d4d4d4", bar: "bg-neutral-300" },
+  Cancelled: { hex: "#a3a3a3", bar: "bg-neutral-400" },
   Refunded: { hex: "#dc2626", bar: "bg-[#dc2626]" },
   Failed: { hex: "#991b1b", bar: "bg-[#991b1b]" },
 };
@@ -464,20 +477,31 @@ export function OrderStatusBars({ byStatus }: { byStatus: Record<OrderStatus, nu
           return (
             <div
               key={status}
+              tabIndex={0}
               onMouseEnter={() => setHoveredStatus(status)}
               onMouseLeave={() => setHoveredStatus(null)}
-              className={hoveredStatus === status ? "bg-[#fffef0]" : ""}
+              onFocus={() => setHoveredStatus(status)}
+              onBlur={() => setHoveredStatus(null)}
+              className={`cursor-default px-1 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-black ${
+                hoveredStatus === status ? "bg-[#fffef0]" : ""
+              }`}
             >
-              <div className="mb-0.5 flex justify-between font-mono text-[11px] font-bold uppercase">
-                <span>{status}</span>
+              <div className="mb-0.5 flex items-center justify-between font-mono text-[11px] font-bold uppercase">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className={`inline-block h-2.5 w-2.5 border border-black ${STATUS_COLORS[status].bar}`}
+                    aria-hidden="true"
+                  />
+                  {status}
+                </span>
                 <span>
-                  {count} <span className="text-neutral-500">({count > 0 ? pct : 0}%)</span>
+                  {count} <span className="text-neutral-600">({count > 0 ? pct : 0}%)</span>
                 </span>
               </div>
               <div className="h-3 w-full border-2 border-black bg-[#f5f5f0]">
                 <div
                   className={`h-full ${STATUS_COLORS[status].bar}`}
-                  style={{ width: `${count > 0 ? Math.max(4, pct) : 0}%` }}
+                  style={{ width: `${count > 0 ? Math.max(2, (count / safeTotal) * 100) : 0}%` }}
                 />
               </div>
             </div>

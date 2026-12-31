@@ -8,6 +8,7 @@ import { useToast } from "@/context/ToastContext";
 import { apiFetch, getErrorMessage } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
 import type { RecommendedProduct } from "@/lib/types";
+import { ProductCardImage } from "@/components/ProductCardImage";
 import { StarDisplay, StockBadge } from "@/components/StatusBadge";
 
 interface RecommendationStripProps {
@@ -95,7 +96,7 @@ export function RecommendationStrip({ title, subtitle, items }: RecommendationSt
               className="brut-card flex flex-col justify-between transition-transform hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[4px_4px_0_0_#000]"
             >
               <div>
-                <div className="flex items-center justify-between gap-2 border-b-2 border-black bg-[#fafaf7] px-3 py-1.5 font-mono text-[10px] font-bold uppercase">
+                <div className="flex items-center justify-between gap-2 border-b-2 border-black bg-[#fafaf7] px-3 py-1.5 font-mono text-[11px] font-bold uppercase">
                   <span className="truncate">{item.reason}</span>
                   <button
                     type="button"
@@ -106,9 +107,18 @@ export function RecommendationStrip({ title, subtitle, items }: RecommendationSt
                     }`}
                     aria-label={isSaved ? "Remove from wishlist" : "Save to wishlist"}
                   >
-                    {isSaved ? "Saved ★" : "Save ☆"}
+                    {isSaved ? "Saved" : "Save"}
                   </button>
                 </div>
+
+                <Link href={`/product/${item.id}`} className="block border-b-2 border-black">
+                  <ProductCardImage
+                    src={item.image_url}
+                    alt={item.title}
+                    category={item.category}
+                    aspectClassName="aspect-[4/3]"
+                  />
+                </Link>
 
                 <div className="p-4">
                   <Link href={`/product/${item.id}`} className="group block">
@@ -116,8 +126,8 @@ export function RecommendationStrip({ title, subtitle, items }: RecommendationSt
                       {item.title}
                     </h3>
                   </Link>
-                  <p className="mt-1 font-mono text-[10px] uppercase text-neutral-500">
-                    {item.seller_name || `Seller #${item.seller_id}`}
+                  <p className="mt-1 font-mono text-[11px] uppercase text-neutral-600">
+                    {item.seller_name || "Independent Seller"}
                   </p>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <StarDisplay rating={item.average_rating || 0} count={item.review_count || 0} />

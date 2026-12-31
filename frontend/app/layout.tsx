@@ -18,7 +18,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "BAZAAR — Multi-Vendor Marketplace",
-  description: "Minimal brutalist multi-vendor marketplace for buyers, sellers, operations, and admins.",
+  description: "Discover products from independent sellers with transparent pricing, verified reviews, and live order tracking.",
 };
 
 export default function RootLayout({
