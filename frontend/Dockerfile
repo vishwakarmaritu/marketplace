@@ -14,7 +14,7 @@ ENV BACKEND_ORIGIN=$BACKEND_ORIGIN
 ENV NEXT_PUBLIC_WS_ORIGIN=$NEXT_PUBLIC_WS_ORIGIN
 ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN npm run build
+RUN mkdir -p /app/public && npm run build
 
 FROM node:22-alpine AS runner
 WORKDIR /app
