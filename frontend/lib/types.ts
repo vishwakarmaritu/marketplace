@@ -83,6 +83,7 @@ export interface OrderItem {
   order_id: number;
   product_id: number;
   product: Product;
+  seller_name?: string;
   quantity: number;
   price: number;
 }
@@ -92,6 +93,8 @@ export interface Order {
   created_at: string;
   updated_at: string;
   buyer_id?: number;
+  buyer_name?: string;
+  buyer_email?: string;
   status: OrderStatus;
   subtotal?: number;
   discount_amount?: number;
@@ -100,12 +103,14 @@ export interface Order {
   shipping_address?: string;
   tracking_number: string;
   assigned_ops_id?: number | null;
+  assigned_ops_name?: string;
   packed_at: string | null;
   shipped_at: string | null;
   delivered_at: string | null;
   cancelled_at?: string | null;
   cancel_reason?: string;
   refunded_at?: string | null;
+  items_restocked?: boolean;
   items: OrderItem[];
   payment?: Payment;
   status_events?: OrderStatusEvent[];
@@ -135,6 +140,8 @@ export interface ProductReviewsResponse {
   page?: number;
   limit?: number;
   reviews: Review[];
+  my_review?: Review | null;
+  can_review?: boolean;
 }
 
 export type DiscountType = "percent" | "fixed";
@@ -149,6 +156,7 @@ export interface Coupon {
   expiry_date: string;
   is_active: boolean;
   seller_id: number | null;
+  seller_name?: string;
   min_order_amount: number;
   usage_limit: number | null;
   used_count: number;
@@ -172,6 +180,7 @@ export interface CouponValidationResponse {
   discount_percent: number;
   discount_value?: number;
   seller_id: number | null;
+  seller_name?: string;
   min_order_amount: number;
   subtotal: number;
   eligible_subtotal: number;

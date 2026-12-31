@@ -417,6 +417,14 @@ func GetRefunds(c *fiber.Ctx) error {
 		})
 	}
 
+	typeFilter := strings.ToLower(strings.TrimSpace(c.Query("type")))
+	if typeFilter != "" && typeFilter != "cancellation" && typeFilter != "refund" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid type filter. Allowed: cancellation, refund",
+		})
+	}
+	searchRaw := strings.TrimSpace(c.Query("search"))
+
 	if userRole == models.RoleSeller {
 		baseQuery := database.DB.Table("refund_requests").
 			Joins("JOIN order_items ON order_items.order_id = refund_requests.order_id AND order_items.deleted_at IS NULL").
@@ -424,6 +432,9 @@ func GetRefunds(c *fiber.Ctx) error {
 			Where("refund_requests.deleted_at IS NULL AND products.seller_id = ?", userID)
 		if statusFilter != "" {
 			baseQuery = baseQuery.Where("refund_requests.status = ?", statusFilter)
+		}
+		if typeFilter != "" {
+			baseQuery = baseQuery.Where("refund_requests.type = ?", typeFilter)
 		}
 		if rawOrderID := strings.TrimSpace(c.Query("order_id")); rawOrderID != "" {
 			orderID, parseErr := parseQueryUint(rawOrderID)
@@ -456,12 +467,18 @@ func GetRefunds(c *fiber.Ctx) error {
 		})
 	}
 
-	baseQuery := database.DB.Table("refund_requests").Where("refund_requests.deleted_at IS NULL")
+	baseQuery := database.DB.Table("refund_requests").
+		Joins("LEFT JOIN users ON users.id = refund_requests.buyer_id").
+		Joins("LEFT JOIN orders ON orders.id = refund_requests.order_id").
+		Where("refund_requests.deleted_at IS NULL")
 	if userRole == models.RoleBuyer {
 		baseQuery = baseQuery.Where("refund_requests.buyer_id = ?", userID)
 	}
 	if statusFilter != "" {
 		baseQuery = baseQuery.Where("refund_requests.status = ?", statusFilter)
+	}
+	if typeFilter != "" {
+		baseQuery = baseQuery.Where("refund_requests.type = ?", typeFilter)
 	}
 	if rawOrderID := strings.TrimSpace(c.Query("order_id")); rawOrderID != "" {
 		orderID, parseErr := parseQueryUint(rawOrderID)
@@ -469,6 +486,23 @@ func GetRefunds(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid order_id query parameter"})
 		}
 		baseQuery = baseQuery.Where("refund_requests.order_id = ?", orderID)
+	}
+	if searchRaw != "" {
+		like := "%" + escapeLikePattern(searchRaw) + "%"
+		cleanedID := strings.TrimPrefix(searchRaw, "#")
+		if parsedID, parseErr := strconv.ParseUint(cleanedID, 10, 64); parseErr == nil && parsedID > 0 {
+			if userRole == models.RoleBuyer {
+				baseQuery = baseQuery.Where(`refund_requests.id = ? OR refund_requests.order_id = ? OR refund_requests.reason ILIKE ? ESCAPE '\' OR refund_requests.refund_reference ILIKE ? ESCAPE '\'`, uint(parsedID), uint(parsedID), like, like)
+			} else {
+				baseQuery = baseQuery.Where(`refund_requests.id = ? OR refund_requests.order_id = ? OR refund_requests.reason ILIKE ? ESCAPE '\' OR refund_requests.refund_reference ILIKE ? ESCAPE '\' OR users.name ILIKE ? ESCAPE '\' OR users.email ILIKE ? ESCAPE '\'`, uint(parsedID), uint(parsedID), like, like, like, like)
+			}
+		} else {
+			if userRole == models.RoleBuyer {
+				baseQuery = baseQuery.Where(`refund_requests.reason ILIKE ? ESCAPE '\' OR refund_requests.refund_reference ILIKE ? ESCAPE '\'`, like, like)
+			} else {
+				baseQuery = baseQuery.Where(`refund_requests.reason ILIKE ? ESCAPE '\' OR refund_requests.refund_reference ILIKE ? ESCAPE '\' OR users.name ILIKE ? ESCAPE '\' OR users.email ILIKE ? ESCAPE '\'`, like, like, like, like)
+			}
+		}
 	}
 
 	var total int64
@@ -479,8 +513,6 @@ func GetRefunds(c *fiber.Ctx) error {
 	refunds := make([]RefundSummary, 0)
 	if err := baseQuery.Session(&gorm.Session{}).
 		Select("refund_requests.id, refund_requests.order_id, refund_requests.buyer_id, COALESCE(users.name, 'Customer') AS buyer_name, COALESCE(orders.status, '') AS order_status, COALESCE(orders.total_amount, 0) AS order_total, COALESCE(orders.items_restocked, false) AS order_items_restocked, refund_requests.type, refund_requests.amount, refund_requests.reason, refund_requests.status, refund_requests.restock_items, refund_requests.refund_reference, refund_requests.return_carrier, refund_requests.return_tracking_number, refund_requests.admin_note, refund_requests.processed_by, refund_requests.processed_at, refund_requests.created_at, refund_requests.updated_at").
-		Joins("LEFT JOIN users ON users.id = refund_requests.buyer_id").
-		Joins("LEFT JOIN orders ON orders.id = refund_requests.order_id").
 		Order("refund_requests.created_at DESC, refund_requests.id DESC").
 		Limit(limit).Offset(offset).
 		Scan(&refunds).Error; err != nil {

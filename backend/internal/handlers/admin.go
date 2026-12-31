@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -180,9 +181,21 @@ func GetAllDisputes(c *fiber.Ctx) error {
 		})
 	}
 
-	baseQuery := database.DB.Table("disputes").Where("disputes.deleted_at IS NULL")
+	baseQuery := database.DB.Table("disputes").
+		Joins("LEFT JOIN users ON users.id = disputes.buyer_id").
+		Joins("LEFT JOIN orders ON orders.id = disputes.order_id").
+		Where("disputes.deleted_at IS NULL")
 	if statusFilter != "" {
 		baseQuery = baseQuery.Where("disputes.status = ?", statusFilter)
+	}
+	if searchRaw := strings.TrimSpace(c.Query("search")); searchRaw != "" {
+		like := "%" + escapeLikePattern(searchRaw) + "%"
+		cleanedID := strings.TrimPrefix(searchRaw, "#")
+		if parsedID, parseErr := strconv.ParseUint(cleanedID, 10, 64); parseErr == nil && parsedID > 0 {
+			baseQuery = baseQuery.Where(`disputes.id = ? OR disputes.order_id = ? OR disputes.reason ILIKE ? ESCAPE '\' OR users.name ILIKE ? ESCAPE '\' OR users.email ILIKE ? ESCAPE '\'`, uint(parsedID), uint(parsedID), like, like, like)
+		} else {
+			baseQuery = baseQuery.Where(`disputes.reason ILIKE ? ESCAPE '\' OR users.name ILIKE ? ESCAPE '\' OR users.email ILIKE ? ESCAPE '\'`, like, like, like)
+		}
 	}
 
 	var total int64
@@ -193,8 +206,6 @@ func GetAllDisputes(c *fiber.Ctx) error {
 	disputes := make([]DisputeSummary, 0)
 	if err := baseQuery.Session(&gorm.Session{}).
 		Select("disputes.id, disputes.order_id, disputes.buyer_id, COALESCE(users.name, 'Customer') AS buyer_name, COALESCE(orders.status, '') AS order_status, COALESCE(orders.total_amount, 0) AS order_total, disputes.reason, disputes.status, disputes.seller_response, disputes.admin_response, disputes.created_at, disputes.updated_at").
-		Joins("LEFT JOIN users ON users.id = disputes.buyer_id").
-		Joins("LEFT JOIN orders ON orders.id = disputes.order_id").
 		Order("disputes.created_at DESC, disputes.id DESC").
 		Limit(limit).Offset(offset).
 		Scan(&disputes).Error; err != nil {

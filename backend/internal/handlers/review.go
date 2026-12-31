@@ -165,21 +165,47 @@ func GetProductReviews(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch reviews"})
 	}
 
-	if viewerID, _, authErr := middleware.GetAuthUser(c); authErr == nil && viewerID > 0 && len(reviews) > 0 {
-		reviewIDs := make([]uint, 0, len(reviews))
-		for _, r := range reviews {
-			reviewIDs = append(reviewIDs, r.ID)
+	var myReview *ReviewResponse
+	canReview := false
+	if viewerID, viewerRole, authErr := middleware.GetAuthUser(c); authErr == nil && viewerID > 0 {
+		if len(reviews) > 0 {
+			reviewIDs := make([]uint, 0, len(reviews))
+			for _, r := range reviews {
+				reviewIDs = append(reviewIDs, r.ID)
+			}
+			var votedIDs []uint
+			_ = database.DB.Model(&models.ReviewVote{}).
+				Where("user_id = ? AND review_id IN ?", viewerID, reviewIDs).
+				Pluck("review_id", &votedIDs).Error
+			votedSet := make(map[uint]bool, len(votedIDs))
+			for _, id := range votedIDs {
+				votedSet[id] = true
+			}
+			for i := range reviews {
+				reviews[i].ViewerHelpful = votedSet[reviews[i].ID]
+			}
 		}
-		var votedIDs []uint
-		_ = database.DB.Model(&models.ReviewVote{}).
-			Where("user_id = ? AND review_id IN ?", viewerID, reviewIDs).
-			Pluck("review_id", &votedIDs).Error
-		votedSet := make(map[uint]bool, len(votedIDs))
-		for _, id := range votedIDs {
-			votedSet[id] = true
-		}
-		for i := range reviews {
-			reviews[i].ViewerHelpful = votedSet[reviews[i].ID]
+
+		if viewerRole == models.RoleBuyer {
+			var ownReview ReviewResponse
+			if err := database.DB.Table("reviews").
+				Select("reviews.id, reviews.product_id, reviews.buyer_id, COALESCE(users.name, 'Customer') AS buyer_name, reviews.rating, reviews.comment, reviews.helpful_count, reviews.seller_reply, reviews.seller_replied_at, reviews.created_at, reviews.updated_at").
+				Joins("LEFT JOIN users ON users.id = reviews.buyer_id").
+				Where("reviews.product_id = ? AND reviews.buyer_id = ? AND reviews.deleted_at IS NULL", productID, viewerID).
+				First(&ownReview).Error; err == nil {
+				myReview = &ownReview
+			}
+
+			var deliveredCount int64
+			if err := database.DB.Table("orders").
+				Joins("JOIN order_items ON order_items.order_id = orders.id").
+				Where(
+					"orders.buyer_id = ? AND orders.status = ? AND order_items.product_id = ? AND orders.deleted_at IS NULL AND order_items.deleted_at IS NULL",
+					viewerID, "Delivered", productID,
+				).
+				Count(&deliveredCount).Error; err == nil && deliveredCount > 0 {
+				canReview = true
+			}
 		}
 	}
 
@@ -191,6 +217,8 @@ func GetProductReviews(c *fiber.Ctx) error {
 		"page":           page,
 		"limit":          limit,
 		"reviews":        reviews,
+		"my_review":      myReview,
+		"can_review":     canReview,
 	})
 }
 

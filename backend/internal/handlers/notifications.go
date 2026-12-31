@@ -295,7 +295,7 @@ func notifyLowStockTransitions(transitions []stockAlertTransition) {
 			title = fmt.Sprintf("Out of stock: %s", p.Title)
 		}
 		body := buildStockAlertMessage(p.Title, p.Stock, p.LowStockThreshold, tr.AlertType)
-		notifyUsers([]uint{p.SellerID}, nType, title, body, "/dashboard")
+		notifyUsers([]uint{p.SellerID}, nType, title, body, "/dashboard?tab=alerts")
 	}
 }
 

@@ -434,6 +434,80 @@ type SellerOrderResponse struct {
 	StatusEvents   []SellerOrderEvent `json:"status_events,omitempty"`
 }
 
+type EnrichedOrderResponse struct {
+	models.Order
+	BuyerName       string                    `json:"buyer_name,omitempty"`
+	BuyerEmail      string                    `json:"buyer_email,omitempty"`
+	AssignedOpsName string                    `json:"assigned_ops_name,omitempty"`
+	Items           []EnrichedOrderItemOutput `json:"items"`
+}
+
+type EnrichedOrderItemOutput struct {
+	models.OrderItem
+	SellerName string `json:"seller_name,omitempty"`
+}
+
+func enrichOrdersForStaff(orders []models.Order) []EnrichedOrderResponse {
+	userIDSet := make(map[uint]bool)
+	userIDs := make([]uint, 0)
+	addUser := func(id uint) {
+		if id > 0 && !userIDSet[id] {
+			userIDSet[id] = true
+			userIDs = append(userIDs, id)
+		}
+	}
+	for _, o := range orders {
+		addUser(o.BuyerID)
+		if o.AssignedOpsID != nil {
+			addUser(*o.AssignedOpsID)
+		}
+		for _, it := range o.Items {
+			addUser(it.Product.SellerID)
+		}
+	}
+	type userMeta struct {
+		ID    uint
+		Name  string
+		Email string
+	}
+	metaByID := make(map[uint]userMeta, len(userIDs))
+	if len(userIDs) > 0 {
+		var rows []userMeta
+		if err := database.DB.Unscoped().Model(&models.User{}).
+			Select("id, name, email").
+			Where("id IN ?", userIDs).
+			Scan(&rows).Error; err == nil {
+			for _, r := range rows {
+				metaByID[r.ID] = r
+			}
+		}
+	}
+
+	out := make([]EnrichedOrderResponse, 0, len(orders))
+	for _, o := range orders {
+		buyer := metaByID[o.BuyerID]
+		opsName := ""
+		if o.AssignedOpsID != nil {
+			opsName = metaByID[*o.AssignedOpsID].Name
+		}
+		items := make([]EnrichedOrderItemOutput, 0, len(o.Items))
+		for _, it := range o.Items {
+			items = append(items, EnrichedOrderItemOutput{
+				OrderItem:  it,
+				SellerName: metaByID[it.Product.SellerID].Name,
+			})
+		}
+		out = append(out, EnrichedOrderResponse{
+			Order:           o,
+			BuyerName:       buyer.Name,
+			BuyerEmail:      buyer.Email,
+			AssignedOpsName: opsName,
+			Items:           items,
+		})
+	}
+	return out
+}
+
 func GetOrders(c *fiber.Ctx) error {
 	userID, userRole, err := middleware.GetAuthUser(c)
 	if err != nil {
@@ -447,6 +521,11 @@ func GetOrders(c *fiber.Ctx) error {
 			"error": "Invalid status filter. Allowed: Placed, Packed, Shipped, Delivered, Cancelled, Refunded, Failed",
 		})
 	}
+	sortParam := strings.ToLower(strings.TrimSpace(c.Query("sort")))
+	orderSQL := "orders.created_at DESC, orders.id DESC"
+	if sortParam == "oldest" {
+		orderSQL = "orders.created_at ASC, orders.id ASC"
+	}
 
 	if userRole == models.RoleSeller {
 		baseQuery := database.DB.Model(&models.Order{}).
@@ -455,6 +534,15 @@ func GetOrders(c *fiber.Ctx) error {
 			Where("products.seller_id = ?", userID)
 		if statusFilter != "" {
 			baseQuery = baseQuery.Where("orders.status = ?", statusFilter)
+		}
+		if searchRaw := strings.TrimSpace(c.Query("search")); searchRaw != "" {
+			like := "%" + escapeLikePattern(searchRaw) + "%"
+			cleanedID := strings.TrimPrefix(searchRaw, "#")
+			if parsedID, parseErr := strconv.ParseUint(cleanedID, 10, 64); parseErr == nil && parsedID > 0 {
+				baseQuery = baseQuery.Where(`orders.id = ? OR orders.tracking_number ILIKE ? ESCAPE '\' OR products.title ILIKE ? ESCAPE '\'`, uint(parsedID), like, like)
+			} else {
+				baseQuery = baseQuery.Where(`orders.tracking_number ILIKE ? ESCAPE '\' OR products.title ILIKE ? ESCAPE '\'`, like, like)
+			}
 		}
 
 		var total int64
@@ -469,7 +557,7 @@ func GetOrders(c *fiber.Ctx) error {
 		idRows := make([]orderIDRow, 0)
 		if err := baseQuery.Session(&gorm.Session{}).
 			Select("DISTINCT orders.id, orders.created_at").
-			Order("orders.created_at DESC, orders.id DESC").
+			Order(orderSQL).
 			Limit(limit).Offset(offset).
 			Scan(&idRows).Error; err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch seller order IDs"})
@@ -483,9 +571,13 @@ func GetOrders(c *fiber.Ctx) error {
 		items := make([]SellerOrderResponse, 0, len(ids))
 		if len(ids) > 0 {
 			orders := make([]models.Order, 0, len(ids))
+			findOrder := "created_at DESC, id DESC"
+			if sortParam == "oldest" {
+				findOrder = "created_at ASC, id ASC"
+			}
 			if err := preloadOrderDetails(database.DB).
 				Where("id IN ?", ids).
-				Order("created_at DESC, id DESC").
+				Order(findOrder).
 				Find(&orders).Error; err != nil {
 				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch seller orders"})
 			}
@@ -539,10 +631,19 @@ func GetOrders(c *fiber.Ctx) error {
 	orders := make([]models.Order, 0)
 	if err := preloadOrderDetails(query.Session(&gorm.Session{})).
 		Select("orders.*").
-		Order("orders.created_at DESC, orders.id DESC").
+		Order(orderSQL).
 		Limit(limit).Offset(offset).
 		Find(&orders).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch orders"})
+	}
+
+	if userRole == models.RoleOperations || userRole == models.RoleAdmin {
+		return c.JSON(fiber.Map{
+			"items": enrichOrdersForStaff(orders),
+			"total": total,
+			"page":  page,
+			"limit": limit,
+		})
 	}
 
 	return c.JSON(fiber.Map{
@@ -625,6 +726,10 @@ func GetOrderTracking(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Unauthorized to view this order"})
 		}
 		return c.JSON(scoped)
+	}
+	if userRole == models.RoleOperations || userRole == models.RoleAdmin {
+		enriched := enrichOrdersForStaff([]models.Order{order})
+		return c.JSON(enriched[0])
 	}
 
 	return c.JSON(order)

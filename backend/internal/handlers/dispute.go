@@ -150,32 +150,60 @@ func GetMyDisputes(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
 	}
 
+	page, limit, offset := parsePagination(c, 20, 100)
+
 	if userRole == models.RoleSeller {
-		disputes := make([]SellerDisputeSummary, 0)
-		if err := database.DB.Table("disputes").
-			Select("DISTINCT disputes.id, disputes.order_id, COALESCE(orders.status, '') AS order_status, disputes.reason, disputes.status, disputes.seller_response, disputes.admin_response, disputes.created_at, disputes.updated_at").
+		baseQuery := database.DB.Table("disputes").
 			Joins("LEFT JOIN orders ON orders.id = disputes.order_id").
 			Joins("JOIN order_items ON order_items.order_id = disputes.order_id AND order_items.deleted_at IS NULL").
 			Joins("JOIN products ON products.id = order_items.product_id").
-			Where("products.seller_id = ? AND disputes.deleted_at IS NULL", userID).
+			Where("products.seller_id = ? AND disputes.deleted_at IS NULL", userID)
+
+		var total int64
+		if err := baseQuery.Session(&gorm.Session{}).Distinct("disputes.id").Count(&total).Error; err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to count disputes"})
+		}
+
+		disputes := make([]SellerDisputeSummary, 0)
+		if err := baseQuery.Session(&gorm.Session{}).
+			Select("DISTINCT disputes.id, disputes.order_id, COALESCE(orders.status, '') AS order_status, disputes.reason, disputes.status, disputes.seller_response, disputes.admin_response, disputes.created_at, disputes.updated_at").
 			Order("disputes.created_at DESC, disputes.id DESC").
+			Limit(limit).Offset(offset).
 			Scan(&disputes).Error; err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch disputes"})
 		}
-		return c.JSON(fiber.Map{"disputes": disputes})
+		return c.JSON(fiber.Map{
+			"disputes": disputes,
+			"total":    total,
+			"page":     page,
+			"limit":    limit,
+		})
+	}
+
+	baseQuery := database.DB.Table("disputes").
+		Joins("LEFT JOIN orders ON orders.id = disputes.order_id").
+		Where("disputes.buyer_id = ? AND disputes.deleted_at IS NULL", userID)
+
+	var total int64
+	if err := baseQuery.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to count disputes"})
 	}
 
 	disputes := make([]DisputeSummary, 0)
-	if err := database.DB.Table("disputes").
+	if err := baseQuery.Session(&gorm.Session{}).
 		Select("disputes.id, disputes.order_id, disputes.buyer_id, COALESCE(orders.status, '') AS order_status, COALESCE(orders.total_amount, 0) AS order_total, disputes.reason, disputes.status, disputes.seller_response, disputes.admin_response, disputes.created_at, disputes.updated_at").
-		Joins("LEFT JOIN orders ON orders.id = disputes.order_id").
-		Where("disputes.buyer_id = ? AND disputes.deleted_at IS NULL", userID).
 		Order("disputes.created_at DESC, disputes.id DESC").
+		Limit(limit).Offset(offset).
 		Scan(&disputes).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch disputes"})
 	}
 
-	return c.JSON(fiber.Map{"disputes": disputes})
+	return c.JSON(fiber.Map{
+		"disputes": disputes,
+		"total":    total,
+		"page":     page,
+		"limit":    limit,
+	})
 }
 
 func SellerRespondDispute(c *fiber.Ctx) error {
@@ -238,11 +266,15 @@ func SellerRespondDispute(c *fiber.Ctx) error {
 		)
 	}(dispute)
 
+	var orderStatus string
+	_ = database.DB.Model(&models.Order{}).Select("status").Where("id = ?", dispute.OrderID).Scan(&orderStatus).Error
+
 	return c.JSON(fiber.Map{
 		"message": "Seller response submitted",
 		"dispute": SellerDisputeSummary{
 			ID:             dispute.ID,
 			OrderID:        dispute.OrderID,
+			OrderStatus:    orderStatus,
 			Reason:         dispute.Reason,
 			Status:         dispute.Status,
 			SellerResponse: dispute.SellerResponse,

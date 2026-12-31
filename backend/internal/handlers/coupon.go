@@ -412,6 +412,10 @@ func ValidateCoupon(c *fiber.Ctx) error {
 	}
 
 	discountType, _ := normalizeDiscountType(eval.Coupon.DiscountType)
+	sellerName := ""
+	if eval.Coupon.SellerID != nil {
+		sellerName = loadSellerNames([]uint{*eval.Coupon.SellerID})[*eval.Coupon.SellerID]
+	}
 	return c.JSON(fiber.Map{
 		"valid":             true,
 		"code":              eval.Coupon.Code,
@@ -419,6 +423,7 @@ func ValidateCoupon(c *fiber.Ctx) error {
 		"discount_percent":  eval.Coupon.Discount,
 		"discount_value":    eval.Coupon.Discount,
 		"seller_id":         eval.Coupon.SellerID,
+		"seller_name":       sellerName,
 		"min_order_amount":  eval.Coupon.MinOrderAmount,
 		"subtotal":          eval.Subtotal,
 		"eligible_subtotal": eval.EligibleSubtotal,
