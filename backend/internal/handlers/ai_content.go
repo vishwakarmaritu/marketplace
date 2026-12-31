@@ -46,6 +46,13 @@ const (
 	reviewSummaryCacheMaxSize = 500
 )
 
+func canRefreshReviewSummary(viewerID uint, viewerRole models.Role, productSellerID uint) bool {
+	if viewerID == 0 {
+		return false
+	}
+	return viewerRole == models.RoleAdmin || (viewerRole == models.RoleSeller && viewerID == productSellerID)
+}
+
 type cachedReviewSummary struct {
 	fingerprint string
 	cachedAt    time.Time
@@ -254,17 +261,32 @@ func GetProductReviewSummary(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid product ID"})
 	}
 
+	viewerID, viewerRole, authErr := middleware.GetAuthUser(c)
 	rateKey := "ip:" + c.IP()
-	if uid, _, authErr := middleware.GetAuthUser(c); authErr == nil && uid > 0 {
-		rateKey = fmt.Sprintf("user:%d", uid)
+	if authErr == nil && viewerID > 0 {
+		rateKey = fmt.Sprintf("user:%d", viewerID)
 	}
 
 	var product models.Product
-	if err := database.DB.Select("id, title").First(&product, productID).Error; err != nil {
+	if err := database.DB.Select("id, title, seller_id").First(&product, productID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Product not found"})
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch product"})
+	}
+
+	forceRefresh := strings.EqualFold(strings.TrimSpace(c.Query("refresh")), "true")
+	if forceRefresh {
+		if authErr != nil || viewerID == 0 {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+				"error": "Authentication required to refresh review summary",
+			})
+		}
+		if !canRefreshReviewSummary(viewerID, viewerRole, product.SellerID) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+				"error": "Forbidden: Only the product seller or an admin can refresh the review summary",
+			})
+		}
 	}
 
 	reviews := make([]models.Review, 0)
@@ -304,7 +326,6 @@ func GetProductReviewSummary(c *fiber.Ctx) error {
 	sentiment := computeReviewSentiment(reviews)
 
 	fingerprint := fmt.Sprintf("%d|%d|%s|%s", len(reviews), latestUpdated.UnixNano(), mode, provider)
-	forceRefresh := strings.EqualFold(strings.TrimSpace(c.Query("refresh")), "true")
 
 	if !forceRefresh {
 		now := time.Now()

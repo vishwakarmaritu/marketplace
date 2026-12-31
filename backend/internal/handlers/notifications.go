@@ -25,9 +25,11 @@ const (
 )
 
 type wsClient struct {
-	userID uint
-	conn   *websocket.Conn
-	send   chan []byte
+	userID       uint
+	tokenVersion int
+	role         models.Role
+	conn         *websocket.Conn
+	send         chan []byte
 }
 
 type NotificationHub struct {
@@ -106,15 +108,21 @@ func (h *NotificationHub) disconnectUser(userID uint) {
 	}
 }
 
-func isUserActiveForWS(userID uint) bool {
+func isUserSessionValidForWS(userID uint, tokenVersion int, role models.Role) bool {
 	if database.DB == nil {
 		return true
 	}
 	var user models.User
-	if err := database.DB.Select("id, is_active").First(&user, userID).Error; err != nil {
+	if err := database.DB.Select("id, is_active, token_version, role").First(&user, userID).Error; err != nil {
 		return false
 	}
-	return user.IsActive
+	if !user.IsActive || user.TokenVersion != tokenVersion {
+		return false
+	}
+	if role != "" && user.Role != role {
+		return false
+	}
+	return true
 }
 
 var (
@@ -164,11 +172,15 @@ func HandleNotificationsWS(conn *websocket.Conn) {
 		_ = conn.Close()
 		return
 	}
+	tvVal, _ := conn.Locals("tokenVersion").(int)
+	roleVal, _ := conn.Locals("userRole").(models.Role)
 
 	client := &wsClient{
-		userID: uidVal,
-		conn:   conn,
-		send:   make(chan []byte, wsSendBuffer),
+		userID:       uidVal,
+		tokenVersion: tvVal,
+		role:         roleVal,
+		conn:         conn,
+		send:         make(chan []byte, wsSendBuffer),
 	}
 	// Enqueue the initial hello frame before registering the client so disconnectUser
 	// cannot race and close client.send while this goroutine writes to it.
@@ -201,7 +213,7 @@ func HandleNotificationsWS(conn *websocket.Conn) {
 					return
 				}
 			case <-ticker.C:
-				if !isUserActiveForWS(uidVal) {
+				if !isUserSessionValidForWS(uidVal, client.tokenVersion, client.role) {
 					_ = conn.Close()
 					return
 				}

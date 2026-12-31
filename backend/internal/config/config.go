@@ -2,12 +2,14 @@ package config
 
 import (
 	"errors"
+	"net/url"
 	"os"
 	"strings"
 )
 
 type Config struct {
 	DatabaseURL        string
+	RequireDBSSL       bool
 	JWTSecret          string
 	FrontendOrigin     string
 	Port               string
@@ -46,10 +48,36 @@ func isWeakOrPlaceholderSecret(secret string) bool {
 	return false
 }
 
+// HasInsecureDBSSL reports whether the PostgreSQL DSN omits sslmode or explicitly
+// disables TLS encryption (sslmode=disable).
+func HasInsecureDBSSL(dsn string) bool {
+	trimmed := strings.TrimSpace(dsn)
+	if trimmed == "" {
+		return true
+	}
+	if u, err := url.Parse(trimmed); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		mode := strings.ToLower(strings.TrimSpace(u.Query().Get("sslmode")))
+		return mode == "" || mode == "disable"
+	}
+	// Key-value libpq DSN fallback (e.g. "host=... sslmode=require").
+	for _, field := range strings.Fields(trimmed) {
+		if strings.HasPrefix(strings.ToLower(field), "sslmode=") {
+			val := strings.ToLower(strings.TrimPrefix(field, field[:8]))
+			return val == "" || val == "disable"
+		}
+	}
+	return true
+}
+
 func Load() (*Config, error) {
 	dbURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	if dbURL == "" {
 		return nil, errors.New("DATABASE_URL environment variable is missing")
+	}
+
+	requireDBSSL := strings.EqualFold(strings.TrimSpace(os.Getenv("REQUIRE_DB_SSL")), "true")
+	if requireDBSSL && HasInsecureDBSSL(dbURL) {
+		return nil, errors.New("DATABASE_URL must enable TLS (e.g. sslmode=require) when REQUIRE_DB_SSL=true")
 	}
 
 	jwtSecret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
@@ -111,6 +139,7 @@ func Load() (*Config, error) {
 
 	return &Config{
 		DatabaseURL:        dbURL,
+		RequireDBSSL:       requireDBSSL,
 		JWTSecret:          jwtSecret,
 		FrontendOrigin:     frontendOrigin,
 		Port:               port,

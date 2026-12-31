@@ -748,6 +748,23 @@ func ClaimOrder(c *fiber.Ctx) error {
 	})
 }
 
+const (
+	maxTrackingNumberRunes = 100
+	maxFulfillmentNoteRunes = 1000
+)
+
+func validateOrderTrackingAndNote(rawTracking, rawNote string) (string, string, error) {
+	trackingNum := strings.TrimSpace(rawTracking)
+	if utf8.RuneCountInString(trackingNum) > maxTrackingNumberRunes {
+		return "", "", fmt.Errorf("tracking_number must be %d characters or fewer", maxTrackingNumberRunes)
+	}
+	note := strings.TrimSpace(rawNote)
+	if utf8.RuneCountInString(note) > maxFulfillmentNoteRunes {
+		return "", "", fmt.Errorf("note must be %d characters or fewer", maxFulfillmentNoteRunes)
+	}
+	return trackingNum, note, nil
+}
+
 type UpdateOrderStatusRequest struct {
 	Status         string `json:"status"`
 	TrackingNumber string `json:"tracking_number"`
@@ -826,6 +843,11 @@ func UpdateOrderStatus(c *fiber.Ctx) error {
 		})
 	}
 
+	trackingNum, validatedNote, validationErr := validateOrderTrackingAndNote(req.TrackingNumber, req.Note)
+	if validationErr != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": validationErr.Error()})
+	}
+
 	var updatedOrder models.Order
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		var order models.Order
@@ -851,7 +873,6 @@ func UpdateOrderStatus(c *fiber.Ctx) error {
 		order.Status = nextStatus
 		order.AssignedOpsID = &actorID
 
-		trackingNum := strings.TrimSpace(req.TrackingNumber)
 		if trackingNum != "" {
 			order.TrackingNumber = trackingNum
 		}
@@ -872,7 +893,7 @@ func UpdateOrderStatus(c *fiber.Ctx) error {
 			return err
 		}
 
-		note := strings.TrimSpace(req.Note)
+		note := validatedNote
 		if note == "" {
 			note = fmt.Sprintf("Order marked as %s", nextStatus)
 		}

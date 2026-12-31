@@ -143,7 +143,7 @@ func UpdateAdminUser(c *fiber.Ctx) error {
 	}
 
 	var user models.User
-	var deactivated bool
+	var revokeSessions bool
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, targetUserID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -151,8 +151,14 @@ func UpdateAdminUser(c *fiber.Ctx) error {
 			}
 			return err
 		}
+		if req.Role != nil && user.Role != updates["role"].(models.Role) {
+			revokeSessions = true
+		}
 		if req.IsActive != nil && user.IsActive && !*req.IsActive {
-			deactivated = true
+			revokeSessions = true
+		}
+		if revokeSessions {
+			updates["token_version"] = gorm.Expr("token_version + 1")
 		}
 		if err := tx.Model(&user).Updates(updates).Error; err != nil {
 			return err
@@ -162,7 +168,7 @@ func UpdateAdminUser(c *fiber.Ctx) error {
 	if err != nil {
 		return respondHTTPError(c, err, "Failed to update user")
 	}
-	if deactivated {
+	if revokeSessions {
 		notificationHub.disconnectUser(targetUserID)
 	}
 
@@ -359,7 +365,10 @@ func DeleteUser(c *fiber.Ctx) error {
 			return err
 		}
 
-		if err := tx.Model(&user).Update("is_active", false).Error; err != nil {
+		if err := tx.Model(&user).Updates(map[string]interface{}{
+			"is_active":     false,
+			"token_version": gorm.Expr("token_version + 1"),
+		}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&user).Error

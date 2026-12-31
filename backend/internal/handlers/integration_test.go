@@ -64,10 +64,10 @@ func resetTestTables(t *testing.T, db *gorm.DB) {
 func signIntegrationJWT(t *testing.T, user models.User) string {
 	t.Helper()
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"user_id":       user.ID,
-		"role":          string(user.Role),
-		"token_version": user.TokenVersion,
-		"exp":           time.Now().Add(time.Hour).Unix(),
+		"user_id": user.ID,
+		"role":    string(user.Role),
+		"tv":      user.TokenVersion,
+		"exp":     time.Now().Add(time.Hour).Unix(),
 	})
 	signed, err := tok.SignedString([]byte(integrationJWTSecret))
 	if err != nil {

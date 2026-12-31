@@ -590,3 +590,37 @@ func TestPhase1SecurityAndFormattingHelpers(t *testing.T) {
 		t.Fatalf("expected fixed coupon label '$20.00 off', got %q", fixedReply)
 	}
 }
+
+func TestPreDeploySecurityAndValidationHelpers(t *testing.T) {
+	// Only admin or the product's owning seller may force-refresh AI review summaries.
+	if canRefreshReviewSummary(0, models.RoleAdmin, 10) {
+		t.Fatal("anonymous user must not force-refresh review summary")
+	}
+	if canRefreshReviewSummary(5, models.RoleBuyer, 10) {
+		t.Fatal("buyer must not force-refresh review summary")
+	}
+	if canRefreshReviewSummary(5, models.RoleOperations, 10) {
+		t.Fatal("operations must not force-refresh review summary")
+	}
+	if canRefreshReviewSummary(5, models.RoleSeller, 10) {
+		t.Fatal("non-owning seller must not force-refresh another seller's review summary")
+	}
+	if !canRefreshReviewSummary(10, models.RoleSeller, 10) {
+		t.Fatal("owning seller should be allowed to force-refresh review summary")
+	}
+	if !canRefreshReviewSummary(1, models.RoleAdmin, 10) {
+		t.Fatal("admin should be allowed to force-refresh review summary")
+	}
+
+	// Tracking number and fulfillment note length checks match DB varchar(100) and API cap.
+	trk, note, err := validateOrderTrackingAndNote("  TRK-12345  ", "  Packed safely  ")
+	if err != nil || trk != "TRK-12345" || note != "Packed safely" {
+		t.Fatalf("expected valid tracking/note, got trk=%q note=%q err=%v", trk, note, err)
+	}
+	if _, _, err := validateOrderTrackingAndNote(strings.Repeat("A", maxTrackingNumberRunes+1), ""); err == nil {
+		t.Fatal("expected overly long tracking_number to fail validation")
+	}
+	if _, _, err := validateOrderTrackingAndNote("TRK-1", strings.Repeat("N", maxFulfillmentNoteRunes+1)); err == nil {
+		t.Fatal("expected overly long note to fail validation")
+	}
+}

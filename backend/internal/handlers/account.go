@@ -126,6 +126,10 @@ func ChangePassword(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update password"})
 	}
 
+	// Disconnect existing WebSocket sessions so revoked devices stop receiving real-time events.
+	// The current browser tab automatically reconnects using the refreshed cookie issued below.
+	notificationHub.disconnectUser(userID)
+
 	// Re-issue a fresh session cookie with the incremented token version so this session stays valid
 	// while revoking all previously issued tokens across other devices.
 	if _, err := issueAuthCookie(c, user); err != nil {

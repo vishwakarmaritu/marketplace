@@ -48,11 +48,14 @@ func main() {
 	if cfg.AppEnv != "production" && len(cfg.JWTSecret) < 32 {
 		slog.Warn("JWT_SECRET is shorter than 32 characters; use a stronger secret in production")
 	}
+	if cfg.AppEnv == "production" && config.HasInsecureDBSSL(cfg.DatabaseURL) {
+		slog.Warn("DATABASE_URL does not enforce TLS (sslmode=require); acceptable only on an isolated private network, required for managed databases such as AWS RDS")
+	}
 
 	middleware.InitAuth(cfg.JWTSecret, cfg.CookieSecure)
 	handlers.InitAI(cfg)
 	handlers.InitNotifications(cfg.FrontendOrigin)
-	database.Connect()
+	database.ConnectWithURL(cfg.DatabaseURL)
 	defer func() {
 		if err := database.Close(); err != nil {
 			slog.Warn("failed to close database pool cleanly", "error", err)

@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	AuthCookieName = "access_token"
-	localUserID    = "userID"
-	localUserRole  = "userRole"
+	AuthCookieName    = "access_token"
+	localUserID       = "userID"
+	localUserRole     = "userRole"
+	localTokenVersion = "tokenVersion"
 )
 
 // AuthUserStatus represents the live account state read from persistent storage.
@@ -238,6 +239,7 @@ func RequireRole(allowedRoles ...models.Role) fiber.Handler {
 
 		c.Locals(localUserID, userID)
 		c.Locals(localUserRole, userRole)
+		c.Locals(localTokenVersion, tokenVersion)
 
 		return c.Next()
 	}
@@ -254,6 +256,7 @@ func OptionalAuth() fiber.Handler {
 				if status, lookupErr := configuredUserLookup(userID); lookupErr == nil && status != nil && status.IsActive && status.Role != "" && tokenVersion == status.TokenVersion {
 					c.Locals(localUserID, userID)
 					c.Locals(localUserRole, status.Role)
+					c.Locals(localTokenVersion, tokenVersion)
 				}
 			}
 		}

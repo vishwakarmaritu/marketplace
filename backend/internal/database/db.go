@@ -75,8 +75,14 @@ func Close() error {
 	return sqlDB.Close()
 }
 
+// Connect opens PostgreSQL using DATABASE_URL from the environment.
 func Connect() {
-	dsn := os.Getenv("DATABASE_URL")
+	ConnectWithURL(os.Getenv("DATABASE_URL"))
+}
+
+// ConnectWithURL opens PostgreSQL, runs schema AutoMigrate and versioned SQL migrations,
+// and exits immediately if any step fails so the server never serves on a partial schema.
+func ConnectWithURL(dsn string) {
 	if dsn == "" {
 		slog.Error("DATABASE_URL environment variable is missing")
 		os.Exit(1)
@@ -100,7 +106,8 @@ func Connect() {
 	}
 
 	if err := RunMigrations(database); err != nil {
-		slog.Warn("SQL migration warning (check legacy rows if upgrading an existing database)", "error", err)
+		slog.Error("failed to apply SQL migrations", "error", err)
+		os.Exit(1)
 	}
 
 	slog.Info("database schemas and migrations ready")

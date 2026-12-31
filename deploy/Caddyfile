@@ -1,0 +1,13 @@
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# Route REST API and WebSocket upgrades directly to the Go backend
+	# so Next.js rewrites and separate WS host config are not required.
+	handle /api/* {
+		reverse_proxy backend:8080
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+}
